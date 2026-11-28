@@ -43,7 +43,7 @@ function main() {
       "Usage: node uninstall.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude",
+      "  --agent zcode|workbuddy|claude|agy",
       "                           Target agent's config format (default: zcode)",
       "  --scope workspace|user   Config scope (default: user)",
       "  --project <dir>          Workspace root (default: CODEBUDDY_PROJECT_DIR /",
@@ -72,7 +72,7 @@ function main() {
   }
 
   const hooks = data.hooks;
-  const removed = lib.stripOurHooks(hooks);
+  const removed = lib.stripConfigHooks(data);
   if (!removed) {
     report(opts, {
       removed: 0,
@@ -85,7 +85,7 @@ function main() {
   }
 
   const { state, entry } = lib.takeInstallState(cfgPath, opts.agent);
-  if (entry) {
+  if (entry && hooks && typeof hooks === "object" && !Array.isArray(hooks)) {
     if (entry.previousEnabled === "missing") delete hooks.enabled;
     else hooks.enabled = entry.previousEnabled;
   }
@@ -121,7 +121,7 @@ function main() {
     pauseWouldClear: opts.dryRun && wasPaused,
     purged: purgeIfUnused(opts, state),
     dryRun: opts.dryRun,
-    previousEnabled: entry ? entry.previousEnabled : null
+    previousEnabled: entry && opts.agent !== "agy" ? entry.previousEnabled : null
   });
 }
 

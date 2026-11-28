@@ -59,6 +59,17 @@ printf '%s' '{"transcript_path":"/path/to/transcript.jsonl","hook_event_name":"S
 git -C /path/to/repo log -1
 ```
 
+Antigravity (`agy`) variant — the `Stop` payload uses camelCase `cwd` /
+`workspacePaths` and `transcriptPath` (and emits `{"decision":"allow"}` on
+stdout):
+
+```bash
+printf '%s' '{"cwd":"/path/to/repo","workspacePaths":["/path/to/repo"],"transcriptPath":"/path/to/transcript_full.jsonl","hookEventName":"Stop","continuationActive":false}' \
+  | ANTIGRAVITY_CONVERSATION_ID=manual AUTOCOMMIT_NO_AI=1 \
+    "<bash>" "$HOME/.gemini/hooks/auto-commit/auto-commit.sh"
+git -C /path/to/repo log -1
+```
+
 ## Troubleshooting
 
 - **Nothing commits**: check the `paused :` line first — the hook may be
@@ -123,6 +134,17 @@ git -C /path/to/repo log -1
   trusted, no merged settings file sets `disableAllHooks` /
   `allowManagedHooksOnly` (`status --doctor` reports them), and the registered
   bash path still exists.
+- **Antigravity (`agy`)**: pass `--agent agy` (workspace scope writes
+  `.agents/hooks.json`; user scope writes `~/.gemini/config/hooks.json`).
+  Antigravity runs hooks with the process working directory set to the folder
+  containing `hooks.json` and passes the agent workspace (`cwd` /
+  `workspacePaths`), `continuationActive`, and `transcriptPath` in stdin JSON;
+  the `Stop` hook extracts the final `PLANNER_RESPONSE` text from
+  `transcriptPath` and returns `{"decision":"allow"}` on stdout. Because `agy`
+  does not inject a session LLM endpoint or API key into the hook environment,
+  AI commit messages require a manual endpoint in `config.json`
+  (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`; without one, commits
+  succeed with the `chore: update ...` file-list fallback.
 - **Mixed agents**: the hook scripts detect their host at runtime (env-var
   prefixes), so the same install works under any supported host; `--agent` only
   selects where the hook is registered and in which format.

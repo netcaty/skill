@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // ZCode auto-commit message generator, called by auto-commit.sh.
 //
-// stdin : Stop hook JSON payload - the last_assistant_message field is read;
-//         when the payload instead carries a transcript_path (Claude Code),
-//         the last assistant text message is extracted from that JSONL
-//         transcript; everything else in the payload is ignored.
+// stdin : Stop hook JSON payload - last_assistant_message (or
+//         lastAssistantMessage) is read; when omitted, the last assistant text
+//         message is extracted from transcript_path (Claude Code) or
+//         transcriptPath (Antigravity / agy); everything else is ignored.
 // env   : CHANGED_FILE                changed file paths, NUL separated, from
 //                                     `git diff --cached --name-only -z`; the
 //                                     exact git spelling, so paths with
@@ -29,7 +29,7 @@
 //                                     auto-commit.sh embeds it verbatim as the
 //                                     "ai" field of last-run.json
 //         AUTOCOMMIT_AGENT             agent type from auto-commit.sh (zcode |
-//                                     workbuddy | codebuddy:* | claude |
+//                                     workbuddy | codebuddy:* | claude | agy |
 //                                     unknown); selects the model source below
 //         WORKBUDDY_VLM_CHAT_URL / _AUTH_TOKEN / _CONTEXT
 //                                     loopback chat proxy the WorkBuddy desktop
@@ -369,7 +369,16 @@ function lastAssistantFromTranscript(file) {
     if (!line) continue;
     let entry;
     try { entry = JSON.parse(line); } catch { continue; }
-    if (!entry || entry.type !== "assistant" || entry.isSidechain) continue;
+    if (!entry || entry.isSidechain) continue;
+    // Antigravity (agy) transcript_full.jsonl: stop at the user prompt boundary
+    // so an aborted turn without a reply never borrows an earlier turn's text.
+    if (entry.type === "USER_INPUT") break;
+    if (entry.type === "PLANNER_RESPONSE" && entry.source === "MODEL") {
+      const out = typeof entry.content === "string" ? entry.content : "";
+      if (out.trim()) return out;
+      continue;
+    }
+    if (entry.type !== "assistant") continue;
     const content = entry.message && entry.message.content;
     const out = Array.isArray(content)
       ? content.filter(b => b && b.type === "text" && typeof b.text === "string")
@@ -383,10 +392,11 @@ function lastAssistantFromTranscript(file) {
 function parsePayload(raw) {
   let payload = {};
   try { payload = JSON.parse(String(raw || "{}")) || {}; } catch {}
-  const direct = String(payload.last_assistant_message || "");
+  const direct = String(payload.last_assistant_message || payload.lastAssistantMessage || "");
   if (direct) return direct.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
-  if (payload.transcript_path) {
-    return lastAssistantFromTranscript(String(payload.transcript_path))
+  const transcript = payload.transcript_path || payload.transcriptPath;
+  if (transcript) {
+    return lastAssistantFromTranscript(String(transcript))
       .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
   }
   return "";
@@ -1038,6 +1048,18 @@ function loadManualProvider(notes, settings) {
   return null;
 }
 
+// Antigravity (agy) does not inject a session LLM endpoint, proxy or API key
+// into the hook environment (verified against .agents/hook-dump/last-stop.json).
+// A manual endpoint in config.json (or AUTOCOMMIT_LLM_*) still applies via
+// loadManualProvider; otherwise record the reason without falling through to
+// unrelated hosts on the same machine.
+function loadAgyProvider(notes) {
+  addNote(notes, "agy",
+    "agy hook env provides no session LLM endpoint or API key; " +
+    "configure config.json (--url/--key/--model) or AUTOCOMMIT_LLM_*");
+  return null;
+}
+
 // Commit-message model sources per agent — the runtime mirror of the
 // install-side registry in scripts/lib.cjs. The hook script reports CodeBuddy
 // as "codebuddy:<host>"; aliases match on the prefix before the colon. An
@@ -1047,7 +1069,8 @@ function loadManualProvider(notes, settings) {
 const MODEL_SOURCES = {
   zcode: loadZcodeProvider,
   workbuddy: loadWorkbuddyProvider,
-  claude: loadClaudeProvider
+  claude: loadClaudeProvider,
+  agy: loadAgyProvider
 };
 const MODEL_SOURCE_ALIASES = { codebuddy: "workbuddy" };
 const UNKNOWN_SOURCE_ORDER = ["claude", "workbuddy", "zcode"];
@@ -1804,7 +1827,7 @@ module.exports = {
   parsePayload, cleanLine, validate,
   formatMessage, loadProvider, MODEL_SOURCES, loadManualProvider,
   loadWorkbuddyProvider, loadClaudeProvider, loadClaudeCliProvider,
-  claudeModelCandidates, CLI_MODEL, findClaudeCli,
+  loadAgyProvider, claudeModelCandidates, CLI_MODEL, findClaudeCli,
   userConfigFile, readUserConfig, runtimeSettings, noAiReason, noAiScreenReason,
   buildMessagePrompt, buildScreenPrompt, addedLinesView, parseDiffAdditions,
   parseCliEnvelope, runClaudeCli, lastAssistantFromTranscript, readSseText,

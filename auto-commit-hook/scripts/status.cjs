@@ -23,12 +23,15 @@ function inspect(opts, scope, doctor) {
   const data = parsed.data;
   const hook = lib.findOurHook(data);
   const count = lib.countOurHooks(data);
-  const enabled = !!(data.hooks && typeof data.hooks === "object" && data.hooks.enabled === true);
+  const enabled = opts.agent === "agy"
+    ? lib.namedHookEnabled(data)
+    : !!(data.hooks && typeof data.hooks === "object" && data.hooks.enabled === true);
   const pause = lib.readPause(opts.agent);
-  // WorkBuddy/Claude hooks carry the bash path inside the command string.
-  const commandBash = hook && hook.type === "command"
-    ? (/^"([^"]+)"/.exec(hook.command || "") || [])[1]
-    : "";
+  // WorkBuddy/Claude/agy hooks carry the bash path inside the command string.
+  const commandBashMatch = hook && hook.type === "command"
+    ? /^(?:call\s+)?(?:"([^"]+)"|([^\s"]+))/.exec(hook.command || "")
+    : null;
+  const commandBash = commandBashMatch ? (commandBashMatch[1] || commandBashMatch[2] || "") : "";
   const bash = hook && hook.type === "process" ? hook.command : commandBash;
   const result = {
     agent: opts.agent,
@@ -216,7 +219,7 @@ function main() {
       "Usage: node status.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude",
+      "  --agent zcode|workbuddy|claude|agy",
       "                           Target agent's config format (default: zcode)",
       "  --scope workspace|user   Config scope (default: user)",
       "  --project <dir>          Workspace root (default: CODEBUDDY_PROJECT_DIR /",
@@ -261,6 +264,8 @@ function main() {
     if (result.installed) {
       if (!result.hook || result.hook.type !== "command") {
         console.log("  enabled: " + result.enabled);
+      } else if (result.agent === "agy" && !result.enabled) {
+        console.log("  enabled: false (disabled in hooks.json)");
       }
       if (result.hook && result.hook.type === "process") {
         console.log("  hook   : " + result.hook.command + " " + JSON.stringify(result.hook.args));

@@ -22,7 +22,7 @@
 # WorkBuddy (~/.workbuddy exists or `workbuddy` is on PATH) the staged skill is
 # also exposed at ~/.claude/skills/auto-commit-hook and/or
 # ~/.workbuddy/skills/auto-commit-hook, because those hosts only scan their own
-# skills dirs (ZCode reads ~/.agents/skills directly). Set
+# skills dirs (ZCode and Antigravity/agy read ~/.agents/skills directly). Set
 # AUTOCOMMIT_NO_SKILL_LINK=1 to skip that.
 #
 # Env overrides (mainly for testing):

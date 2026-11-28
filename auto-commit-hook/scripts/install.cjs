@@ -10,7 +10,7 @@ function main() {
       "Usage: node install.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude",
+      "  --agent zcode|workbuddy|claude|agy",
       "                           Target agent's config format; auto-detected from",
       "                           the session environment when omitted",
       "  --scope workspace|user   Config scope (default: user)",
@@ -84,7 +84,7 @@ function main() {
     bash,
     hookArgs: usesCommandString ? undefined : [scriptArg],
     hookCommand: usesCommandString
-      ? lib.hookCommandWorkbuddy(bash, script)
+      ? lib.hookCommandForAgent(opts.agent, bash, script)
       : undefined,
     timeoutMs: opts.timeoutMs,
     backup,

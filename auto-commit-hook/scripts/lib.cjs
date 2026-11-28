@@ -28,11 +28,18 @@ const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 //
 // priority is the detection order: brand-specific prefixes must win over
 // shared ones (WorkBuddy exports the CODEBUDDY_*/CLAUDE_* pair and ZCode
-// exports a CLAUDE_* pair too), so workbuddy (10) < zcode (20) < claude (30).
-// A plain shell matches no profile and falls back to FALLBACK_AGENT.
+// exports a CLAUDE_* pair too, and a Claude session started inside an agy
+// terminal inherits ANTIGRAVITY_CONVERSATION_ID), so workbuddy (10) <
+// zcode (20) < claude (30) < agy (40). A plain shell matches no profile and
+// falls back to FALLBACK_AGENT.
 // ---------------------------------------------------------------------------
 
 const FALLBACK_AGENT = "zcode";
+const AGY_HOOK_NAME = "auto-commit";
+const AGY_HOOK_EVENTS = new Set([
+  "SessionStart", "PreToolUse", "PostToolUse",
+  "PreInvocation", "PostInvocation", "Stop"
+]);
 
 function defineAgent(profile) {
   return Object.freeze(Object.assign({ priority: 1000 }, profile));
@@ -103,6 +110,27 @@ const AGENT_PROFILES = {
       };
     },
     hookSchema: "command-flat-claude"
+  }),
+  agy: defineAgent({
+    name: "agy",
+    priority: 40,
+    // Verified against .agents/hook-dump/last-stop.json: Antigravity exposes
+    // ANTIGRAVITY_CONVERSATION_ID in both hook and tool environments.
+    detect(env) {
+      return !!env.ANTIGRAVITY_CONVERSATION_ID;
+    },
+    installDir(home) {
+      return path.join(home, ".gemini", "hooks", "auto-commit");
+    },
+    // Antigravity discovers project hooks in .agents/hooks.json and global
+    // hooks in ~/.gemini/config/hooks.json.
+    configPaths(project, home) {
+      return {
+        workspace: path.join(project, ".agents", "hooks.json"),
+        user: path.join(home, ".gemini", "config", "hooks.json")
+      };
+    },
+    hookSchema: "named-flat"
   })
 };
 
@@ -369,15 +397,41 @@ function isOurHook(hook) {
     const args = Array.isArray(hook.args) ? hook.args : [];
     return args.some(a => typeof a === "string" && /(^|[\\/])auto-commit\.sh$/i.test(a));
   }
-  if (hook.type === "command") {
+  if (hook.type === "command" || hook.type === undefined) {
     return typeof hook.command === "string" && /auto-commit\.sh/i.test(hook.command);
   }
   return false;
 }
 
-// The two hosts lay hooks out differently: ZCode nests them under
-// hooks.events.<Event>[], WorkBuddy hangs arrays directly off hooks.<Event>[]
-// (both verified against real configs). Iterate both uniformly.
+function isPlainObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+// Antigravity (agy) hooks.json has top-level named hook specs:
+//   { "<name>": { enabled?: bool, Stop?: [handler...], PreToolUse?: [{matcher, hooks: [...]}] } }
+function eachNamedHook(config, fn) {
+  if (!isPlainObject(config)) return;
+  for (const [name, spec] of Object.entries(config)) {
+    if (name === "hooks" || !isPlainObject(spec)) continue;
+    for (const [event, entries] of Object.entries(spec)) {
+      if (!AGY_HOOK_EVENTS.has(event) || !Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== "object") continue;
+        if (Array.isArray(entry.hooks)) {
+          for (const hook of entry.hooks) fn(hook, event, entry, name, spec);
+        } else if (typeof entry.command === "string" ||
+                   entry.type === "command" || entry.type === "process") {
+          fn(entry, event, null, name, spec);
+        }
+      }
+    }
+  }
+}
+
+// The hosts lay hooks out differently: ZCode nests them under
+// hooks.events.<Event>[], WorkBuddy/Claude hang arrays directly off
+// hooks.<Event>[], and Antigravity places named hook objects directly at the
+// root of hooks.json. Iterate all three uniformly.
 function eventArrays(hooks) {
   const out = [];
   if (!hooks || typeof hooks !== "object") return out;
@@ -393,9 +447,10 @@ function eachHook(config, fn) {
   for (const { event, groups } of eventArrays(config && config.hooks)) {
     for (const group of groups) {
       if (!group || typeof group !== "object" || !Array.isArray(group.hooks)) continue;
-      for (const hook of group.hooks) fn(hook, event, group);
+      for (const hook of group.hooks) fn(hook, event, group, null, null);
     }
   }
+  eachNamedHook(config, fn);
 }
 
 function countOurHooks(config) {
@@ -414,6 +469,18 @@ function findOurHook(config) {
   let found = null;
   eachHook(config, hook => { if (!found && isOurHook(hook)) found = hook; });
   return found;
+}
+
+function namedHookEnabled(config) {
+  let enabled = true;
+  let found = false;
+  eachNamedHook(config, (hook, _event, _group, _name, spec) => {
+    if (!found && isOurHook(hook)) {
+      found = true;
+      enabled = !spec || spec.enabled !== false;
+    }
+  });
+  return found ? enabled : false;
 }
 
 function stripOurHooks(hooks) {
@@ -438,6 +505,47 @@ function stripOurHooks(hooks) {
   if (hooks && hooks.events && typeof hooks.events === "object" &&
       Object.keys(hooks.events).length === 0) {
     delete hooks.events;
+  }
+  return removed;
+}
+
+function stripConfigHooks(config) {
+  if (!isPlainObject(config)) return 0;
+  let removed = 0;
+  if (isPlainObject(config.hooks)) {
+    removed += stripOurHooks(config.hooks);
+    if (Object.keys(config.hooks).length === 0) delete config.hooks;
+  }
+  for (const [name, spec] of Object.entries(config)) {
+    if (name === "hooks" || !isPlainObject(spec)) continue;
+    let touched = false;
+    for (const [event, entries] of Object.entries(spec)) {
+      if (!AGY_HOOK_EVENTS.has(event) || !Array.isArray(entries)) continue;
+      const kept = [];
+      for (const entry of entries) {
+        if (!entry || typeof entry !== "object") {
+          kept.push(entry);
+          continue;
+        }
+        if (Array.isArray(entry.hooks)) {
+          const next = entry.hooks.filter(hook => {
+            if (isOurHook(hook)) { removed++; touched = true; return false; }
+            return true;
+          });
+          if (next.length) kept.push(Object.assign({}, entry, { hooks: next }));
+        } else if (isOurHook(entry)) {
+          removed++;
+          touched = true;
+        } else {
+          kept.push(entry);
+        }
+      }
+      if (kept.length) spec[event] = kept;
+      else delete spec[event];
+    }
+    if (touched && Object.keys(spec).every(k => k === "enabled")) {
+      delete config[name];
+    }
   }
   return removed;
 }
@@ -481,6 +589,26 @@ const HOOK_SCHEMA_WRITERS = {
     });
     return hooks;
   },
+  // Antigravity (agy) hooks.json: top-level named hook map, flat Stop[]
+  // handler list (no hooks wrapper), whole-second timeout.
+  "named-flat"(config, bash, script, timeoutMs) {
+    if (config[AGY_HOOK_NAME] !== undefined && !isPlainObject(config[AGY_HOOK_NAME])) {
+      throw new Error("Existing '" + AGY_HOOK_NAME + "' value is not a JSON object; refusing to modify it");
+    }
+    if (!config[AGY_HOOK_NAME]) config[AGY_HOOK_NAME] = {};
+    const spec = config[AGY_HOOK_NAME];
+    if (spec.Stop !== undefined && !Array.isArray(spec.Stop)) {
+      throw new Error("Existing '" + AGY_HOOK_NAME + ".Stop' value is not an array; refusing to modify it");
+    }
+    if (!Array.isArray(spec.Stop)) spec.Stop = [];
+    if (spec.enabled === false) delete spec.enabled;
+    spec.Stop.push({
+      type: "command",
+      command: hookCommandAgy(bash, script),
+      timeout: Math.max(1, Math.round(timeoutMs / 1000))
+    });
+    return config;
+  },
   // ZCode nests entries under hooks.events.<Event>[] as process argv and
   // requires hooks.enabled: true (required for configuration-file hooks; the
   // installer warns when it also enables other hooks in the file).
@@ -514,6 +642,13 @@ function ensureStopHook(config, bash, script, timeoutMs, agent) {
   const profile = getAgentProfile(agent) || AGENT_PROFILES[FALLBACK_AGENT];
   const writer = HOOK_SCHEMA_WRITERS[profile.hookSchema];
   if (!writer) throw new Error("Unknown hook schema: " + profile.hookSchema);
+  if (profile.hookSchema === "named-flat") {
+    if (!isPlainObject(config)) {
+      throw new Error("Config root is not a JSON object; refusing to modify it");
+    }
+    stripConfigHooks(config);
+    return writer(config, bash, script, timeoutMs);
+  }
   if (config.hooks !== undefined &&
       (config.hooks === null || typeof config.hooks !== "object" || Array.isArray(config.hooks))) {
     throw new Error("Existing 'hooks' value is not a JSON object; refusing to modify it");
@@ -532,6 +667,25 @@ function winSlashPath(p) {
 // .workbuddy/settings.json entry).
 function hookCommandWorkbuddy(bash, script) {
   return '"' + winSlashPath(bash) + '" "' + winSlashPath(script) + '"';
+}
+
+// Antigravity executes command hooks via `cmd /c` on Windows and `sh -c` on
+// Unix. On Windows, `cmd /c "exe" "arg"` fails because cmd strips the first
+// and last quote when >2 quotes appear; unquoted paths (when safe) or
+// `call "exe" "arg"` avoid that parsing quirk.
+function hookCommandAgy(bash, script) {
+  const b = winSlashPath(bash);
+  const s = winSlashPath(script);
+  if (process.platform === "win32") {
+    const needsQuote = v => /[\s"&|<>^()%!]/.test(v);
+    if (!needsQuote(b) && !needsQuote(s)) return b + " " + s;
+    return 'call "' + b + '" "' + s + '"';
+  }
+  return '"' + b + '" "' + s + '"';
+}
+
+function hookCommandForAgent(agent, bash, script) {
+  return agent === "agy" ? hookCommandAgy(bash, script) : hookCommandWorkbuddy(bash, script);
 }
 
 function findBash(agent) {
@@ -587,6 +741,10 @@ function findBash(agent) {
     candidates.push(path.join(home, "scoop", "apps", "git", "current", "usr", "bin", "bash.exe"));
     candidates.push(path.join(home, "scoop", "apps", "git", "current", "bin", "bash.exe"));
     candidates.push(path.join(home, "scoop", "shims", "bash.exe"));
+  }
+  if (process.env.GIT_INSTALL_ROOT) {
+    candidates.push(path.join(process.env.GIT_INSTALL_ROOT, "usr", "bin", "bash.exe"));
+    candidates.push(path.join(process.env.GIT_INSTALL_ROOT, "bin", "bash.exe"));
   }
   for (const p of candidates) {
     if (isFile(p)) return p;
@@ -1163,11 +1321,15 @@ module.exports = {
   countOurHooks,
   countAllHooks,
   findOurHook,
+  namedHookEnabled,
   stripOurHooks,
+  stripConfigHooks,
   ensureStopHook,
   eventArrays,
   winSlashPath,
   hookCommandWorkbuddy,
+  hookCommandAgy,
+  hookCommandForAgent,
   findBash,
   toPosixPath,
   installAssets,
