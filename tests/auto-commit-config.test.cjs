@@ -31,7 +31,7 @@ function tmp() {
 function baseEnv(extra) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(ANTHROPIC_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_)/i.test(name)) {
+    if (/^(ANTHROPIC_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_|QODER)/i.test(name)) {
       delete env[name];
     }
   }

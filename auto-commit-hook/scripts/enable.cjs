@@ -16,7 +16,7 @@ function main() {
       "Stop. The hook registration is untouched, so no install is needed.",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy",
+      "  --agent zcode|workbuddy|claude|agy|qoder",
       "                                  Target agent (default: auto-detected)",
       "  --dry-run                       Print the planned change without writing",
       "  --json                          Machine-readable result"

@@ -63,6 +63,8 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
 
 By default, commit messages use the host's session provider (or the local
 `claude` CLI login on Claude Code when no endpoint is configured).
+Antigravity and Qoder inject no session endpoint, so AI messages there need
+a manual endpoint configured below.
 `<skill-dir>/config.json` stores optional overrides — see
 [environment](references/environment.md) for keys and priority.
 

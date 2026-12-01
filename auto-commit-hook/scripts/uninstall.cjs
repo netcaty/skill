@@ -43,7 +43,7 @@ function main() {
       "Usage: node uninstall.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy",
+      "  --agent zcode|workbuddy|claude|agy|qoder",
       "                           Target agent's config format (default: zcode)",
       "  --scope workspace|user   Config scope (default: user)",
       "  --project <dir>          Workspace root (default: CODEBUDDY_PROJECT_DIR /",

@@ -20,7 +20,7 @@ of band instead of aborting:
   `status: "ok"` with `skipped: "sensitive"` and prints as
   `last run: skipped <time> (sensitive)` — the commit was intentionally
   skipped, not failed, and `last-run.json` no longer describes an older turn.
-- Claude Code additionally receives a non-blocking stdout payload
+- Claude Code and Qoder additionally receive a non-blocking stdout payload
   `{"systemMessage":"⚠ auto-commit failed (...)","suppressOutput":true}`, which
   the UI shows immediately. Other hosts get no stdout by default (their hook
   output schema is not verified); set `AUTOCOMMIT_NOTIFY_STDOUT=1` to force the
@@ -144,6 +144,15 @@ git -C /path/to/repo log -1
   does not inject a session LLM endpoint or API key into the hook environment,
   AI commit messages require a manual endpoint in `config.json`
   (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`; without one, commits
+  succeed with the `chore: update ...` file-list fallback.
+- **Qoder**: pass `--agent qoder` (workspace scope writes
+  `.qoder/settings.local.json`; user scope writes `~/.qoder/settings.json`).
+  Qoder uses the Claude-compatible hook schema and merges all three settings
+  files, so the installer checks every merged copy for an existing install.
+  The hook environment carries `QODER_PROJECT_DIR` and points `SHELL` at the
+  bundled Git Bash, but injects no session LLM endpoint or API key; AI commit
+  messages require a manual endpoint in `config.json`
+  (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`. Without one, commits
   succeed with the `chore: update ...` file-list fallback.
 - **Mixed agents**: the hook scripts detect their host at runtime (env-var
   prefixes), so the same install works under any supported host; `--agent` only

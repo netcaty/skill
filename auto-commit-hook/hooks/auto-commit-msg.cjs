@@ -29,8 +29,9 @@
 //                                     auto-commit.sh embeds it verbatim as the
 //                                     "ai" field of last-run.json
 //         AUTOCOMMIT_AGENT             agent type from auto-commit.sh (zcode |
-//                                     workbuddy | codebuddy:* | claude | agy |
-//                                     unknown); selects the model source below
+//                                     workbuddy | codebuddy:* | claude | qoder |
+//                                     agy | unknown); selects the model source
+//                                     below
 //         WORKBUDDY_VLM_CHAT_URL / _AUTH_TOKEN / _CONTEXT
 //                                     loopback chat proxy the WorkBuddy desktop
 //                                     app injects into each session; used when
@@ -1060,6 +1061,19 @@ function loadAgyProvider(notes) {
   return null;
 }
 
+// Qoder (Desktop/CLI) likewise injects no session LLM endpoint or API key into
+// the hook environment (verified against .qoder/hook-dump/last-stop.json; the
+// SDK auth payload file is credential material the hook never reads). A manual
+// endpoint in config.json (or AUTOCOMMIT_LLM_*) still applies via
+// loadManualProvider; otherwise record the reason without falling through to
+// unrelated hosts on the same machine.
+function loadQoderProvider(notes) {
+  addNote(notes, "qoder",
+    "qoder hook env provides no session LLM endpoint or API key; " +
+    "configure config.json (--url/--key/--model) or AUTOCOMMIT_LLM_*");
+  return null;
+}
+
 // Commit-message model sources per agent — the runtime mirror of the
 // install-side registry in scripts/lib.cjs. The hook script reports CodeBuddy
 // as "codebuddy:<host>"; aliases match on the prefix before the colon. An
@@ -1070,6 +1084,7 @@ const MODEL_SOURCES = {
   zcode: loadZcodeProvider,
   workbuddy: loadWorkbuddyProvider,
   claude: loadClaudeProvider,
+  qoder: loadQoderProvider,
   agy: loadAgyProvider
 };
 const MODEL_SOURCE_ALIASES = { codebuddy: "workbuddy" };

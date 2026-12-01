@@ -10,7 +10,7 @@ function main() {
       "Usage: node install.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy",
+      "  --agent zcode|workbuddy|claude|agy|qoder",
       "                           Target agent's config format; auto-detected from",
       "                           the session environment when omitted",
       "  --scope workspace|user   Config scope (default: user)",
@@ -33,11 +33,11 @@ function main() {
   }
 
   const other = lib.otherConfigPath(opts);
-  // Claude Code merges user settings and both project files, so check all of
-  // them: an older install in settings.json must not coexist with the new
-  // workspace target settings.local.json.
-  const checkedConfigs = opts.agent === "claude" && !opts.config
-    ? lib.claudeSettingsFiles(project)
+  // Claude Code and Qoder merge user settings and both project files, so check
+  // all of them: an older install in settings.json must not coexist with the
+  // new workspace target settings.local.json.
+  const checkedConfigs = (opts.agent === "claude" || opts.agent === "qoder") && !opts.config
+    ? lib.mergedSettingsFiles(opts.agent, project)
     : [other].filter(Boolean);
   const conflicts = checkedConfigs
     .filter(file => path.resolve(file).toLowerCase() !== path.resolve(cfgPath).toLowerCase())

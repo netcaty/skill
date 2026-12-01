@@ -33,7 +33,7 @@ function tmp() {
 function cleanEnv(extra) {
   const env = { ...process.env };
   for (const name of Object.keys(env)) {
-    if (/^(ANTHROPIC_|ANTIGRAVITY_|AGY_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_)/i.test(name)) {
+    if (/^(ANTHROPIC_|ANTIGRAVITY_|AGY_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_|QODER)/i.test(name)) {
       delete env[name];
     }
   }
@@ -65,7 +65,12 @@ test("detectAgent identifies agy only from ANTIGRAVITY_CONVERSATION_ID and yield
     ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d",
     CLAUDECODE: undefined,
     ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined
+    WORKBUDDY_APP_PATH: undefined,
+    QODER_PROJECT_DIR: undefined,
+    QODER_HOOK_SOURCE: undefined,
+    QODER_CLI: undefined,
+    QODER_CONFIG_DIR: undefined,
+    QODER_HOME: undefined
   }, () => {
     assert.strictEqual(lib.detectAgent(), "agy");
   });
@@ -76,7 +81,12 @@ test("detectAgent identifies agy only from ANTIGRAVITY_CONVERSATION_ID and yield
     AGY_CLI: "1",
     CLAUDECODE: undefined,
     ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined
+    WORKBUDDY_APP_PATH: undefined,
+    QODER_PROJECT_DIR: undefined,
+    QODER_HOOK_SOURCE: undefined,
+    QODER_CLI: undefined,
+    QODER_CONFIG_DIR: undefined,
+    QODER_HOME: undefined
   }, () => {
     assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT);
   });

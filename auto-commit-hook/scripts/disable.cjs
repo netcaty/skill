@@ -20,7 +20,7 @@ function main() {
       "this never rewrites the agent config and takes effect on the next Stop.",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy",
+      "  --agent zcode|workbuddy|claude|agy|qoder",
       "                                  Target agent (default: auto-detected)",
       "  --project <dir>                 Workspace root, used to find an installed",
       "                                  workspace-scope registration",

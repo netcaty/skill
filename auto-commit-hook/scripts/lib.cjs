@@ -30,8 +30,10 @@ const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 // shared ones (WorkBuddy exports the CODEBUDDY_*/CLAUDE_* pair and ZCode
 // exports a CLAUDE_* pair too, and a Claude session started inside an agy
 // terminal inherits ANTIGRAVITY_CONVERSATION_ID), so workbuddy (10) <
-// zcode (20) < claude (30) < agy (40). A plain shell matches no profile and
-// falls back to FALLBACK_AGENT.
+// zcode (20) < claude (30) < qoder (35) < agy (40). Qoder exports
+// CLAUDE_PROJECT_DIR but none of Claude's own markers, and a Claude session
+// inside a Qoder terminal keeps CLAUDECODE, so claude is checked first. A
+// plain shell matches no profile and falls back to FALLBACK_AGENT.
 // ---------------------------------------------------------------------------
 
 const FALLBACK_AGENT = "zcode";
@@ -107,6 +109,31 @@ const AGENT_PROFILES = {
       return {
         workspace: path.join(project, ".claude", "settings.local.json"),
         user: path.join(home, ".claude", "settings.json")
+      };
+    },
+    hookSchema: "command-flat-claude"
+  }),
+  qoder: defineAgent({
+    name: "qoder",
+    priority: 35,
+    // Verified against .qoder/hook-dump/last-stop.json: the hook env carries
+    // QODER_PROJECT_DIR/QODER_HOME/QODER_CONFIG_DIR/QODER_HOOK_SOURCE; the
+    // tool-shell env additionally sets QODER_CLI. QODER_PROJECT_DIR is the
+    // documented hook variable (docs.qoder.com/cli/hooks).
+    detect(env) {
+      return !!(env.QODER_PROJECT_DIR || env.QODER_HOOK_SOURCE || env.QODER_CLI ||
+        env.QODER_CONFIG_DIR || env.QODER_HOME);
+    },
+    installDir(home) {
+      return path.join(home, ".qoder", "hooks", "auto-commit");
+    },
+    // Qoder merges user settings with both project files, exactly like
+    // Claude Code. The hook command embeds this machine's bash path, so the
+    // project scope targets settings.local.json (personal, gitignored).
+    configPaths(project, home) {
+      return {
+        workspace: path.join(project, ".qoder", "settings.local.json"),
+        user: path.join(home, ".qoder", "settings.json")
       };
     },
     hookSchema: "command-flat-claude"
@@ -270,7 +297,8 @@ let warnedSkillDir = false;
 
 function projectDir(opts) {
   const project = path.resolve(opts.project || process.env.CODEBUDDY_PROJECT_DIR ||
-    process.env.CLAUDE_PROJECT_DIR || process.env.ZCODE_PROJECT_DIR || process.cwd());
+    process.env.QODER_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR ||
+    process.env.ZCODE_PROJECT_DIR || process.cwd());
   // The scripts can be invoked from anywhere (scripts/run.sh resolves its own
   // directory), but they used to be run after cd'ing into the skill directory,
   // which made workspace scope target the skill itself. Warn once instead of
@@ -373,6 +401,21 @@ function claudeSettingsFiles(project) {
     path.join(project, ".claude", "settings.json"),
     path.join(project, ".claude", "settings.local.json")
   ];
+}
+
+// Qoder merges the same three-layer layout under .qoder (verified against
+// docs.qoder.com/cli/hooks and the probe registration in this repo).
+function qoderSettingsFiles(project) {
+  const home = os.homedir();
+  return [
+    path.join(home, ".qoder", "settings.json"),
+    path.join(project, ".qoder", "settings.json"),
+    path.join(project, ".qoder", "settings.local.json")
+  ];
+}
+
+function mergedSettingsFiles(agent, project) {
+  return agent === "qoder" ? qoderSettingsFiles(project) : claudeSettingsFiles(project);
 }
 
 function claudeDisableFlags(project) {
@@ -696,8 +739,10 @@ function findBash(agent) {
     if (bundled && isFile(bundled)) return path.resolve(bundled);
   }
   // Claude Code exports the bash it uses for hook commands (and points SHELL
-  // at it in Git Bash mode); prefer that exact binary for the registration.
-  if (agent === "claude") {
+  // at it in Git Bash mode); Qoder likewise points SHELL at its bundled Git
+  // Bash (verified against .qoder/hook-dump/last-stop.env.txt). Prefer that
+  // exact binary for the registration.
+  if (agent === "claude" || agent === "qoder") {
     for (const candidate of [process.env.CLAUDE_CODE_GIT_BASH_PATH, process.env.SHELL]) {
       if (candidate && /(^|[\\/])bash(\.exe)?$/i.test(candidate) && isFile(candidate)) {
         return path.resolve(candidate);
@@ -1316,6 +1361,8 @@ module.exports = {
   isFile,
   previousEnabledValue,
   claudeSettingsFiles,
+  qoderSettingsFiles,
+  mergedSettingsFiles,
   claudeDisableFlags,
   isOurHook,
   countOurHooks,

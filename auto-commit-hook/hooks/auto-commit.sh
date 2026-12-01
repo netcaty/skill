@@ -10,8 +10,10 @@
 # WORKBUDDY_VLM_* environment endpoint, ZCode reads provider_config.json, and
 # Claude Code uses the session's ANTHROPIC_* endpoint/model environment, or
 # falls back to the installed `claude -p` (its own login) when no endpoint is
-# configured. A child launched that way sets AUTOCOMMIT_IN_HOOK=1; the guard
-# below turns its Stop event into a no-op.
+# configured. Qoder and Antigravity inject no session endpoint; only a manual
+# config.json / AUTOCOMMIT_LLM_* endpoint applies there. A child launched that
+# way sets AUTOCOMMIT_IN_HOOK=1; the guard below turns its Stop event into a
+# no-op.
 # Sensitive files: obvious secret names are unstaged by name (layer 1); layer 2
 # adds a deterministic scan of the staged diff for known secret formats plus
 # optional model judgement, and it keeps working when no model runs. Excluded
@@ -27,7 +29,7 @@
 # last-run.json under "ai" even when the commit succeeds: ok (source/model/ms),
 # disabled, skipped, unavailable (with the checked provider sources) or error
 # (with each model's failure), so a placeholder message is explainable.
-# Claude Code also gets a non-blocking systemMessage
+# Claude Code and Qoder also get a non-blocking systemMessage
 # JSON on stdout; AUTOCOMMIT_NOTIFY_STDOUT=1/0 forces that channel on/off for
 # other hosts.
 # Nothing else is written to stdout: hook stdout is parsed as strict JSON, and
@@ -64,7 +66,11 @@ script_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)
 # markers before shared ones. Verified against real hook-env dumps: WorkBuddy
 # sets WORKBUDDY_*/WB_* plus the shared CODEBUDDY_*/CLAUDE_* pair but no
 # ZCODE_*; ZCode sets ZCODE_* plus the CLAUDE_* pair, so only Claude Code's
-# own markers (CLAUDECODE etc.) may select claude; Antigravity (agy) sets
+# own markers (CLAUDECODE etc.) may select claude; Qoder sets QODER_PROJECT_DIR
+# / QODER_HOME / QODER_CONFIG_DIR / QODER_HOOK_SOURCE in the hook env (verified
+# against .qoder/hook-dump/last-stop.json) plus QODER_CLI in its tool shell, and
+# only the shared CLAUDE_PROJECT_DIR from the Claude family, so its row runs
+# after claude; Antigravity (agy) sets
 # ANTIGRAVITY_CONVERSATION_ID (verified against .agents/hook-dump/last-stop.json);
 # WorkBuddy also sets CODEBUDDY_HOST. An agent with no row here — or one whose
 # one whose markers are absent — stays "unknown" (unless AUTOCOMMIT_AGENT was
@@ -85,6 +91,7 @@ done <<'EOF'
 workbuddy|WORKBUDDY_PRODUCT_NAME WORKBUDDY_APP_PATH WORKBUDDY_IS_PACKAGED WB_SHT_INSTDIR WORKBUDDY_NODE_FALLBACK_EXEC_PATH WORKBUDDY_WINDOWS_APP_INSTALL_DIR WORKBUDDY_APP_INSTALL_DIR WORKBUDDY_PROJECT_DIR
 zcode|ZCODE_PROJECT_DIR ZCODE_SESSION_ID ZCODE_NODE_FALLBACK_EXEC_PATH ZCODE_WINDOWS_APP_INSTALL_DIR
 claude|CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SSE_PORT
+qoder|QODER_PROJECT_DIR QODER_HOOK_SOURCE QODER_CLI QODER_CONFIG_DIR QODER_HOME
 agy|ANTIGRAVITY_CONVERSATION_ID
 codebuddy|CODEBUDDY_HOST CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT
 EOF
@@ -93,7 +100,7 @@ if [ "$agent" = "unknown" ] && [ -n "${AUTOCOMMIT_AGENT:-}" ]; then
 fi
 
 # Model source selector for auto-commit-msg.cjs (workbuddy | codebuddy:* |
-# zcode | claude | agy | unknown).
+# zcode | claude | qoder | agy | unknown).
 AUTOCOMMIT_AGENT=$agent
 export AUTOCOMMIT_AGENT
 
@@ -150,7 +157,7 @@ json_escape() {
 
 notify_stdout=0
 case "$agent" in
-  claude) notify_stdout=1 ;;
+  claude|qoder) notify_stdout=1 ;;
 esac
 case "${AUTOCOMMIT_NOTIFY_STDOUT:-}" in
   1) notify_stdout=1 ;;
@@ -334,7 +341,7 @@ fi
 if [ "$agent" = "agy" ]; then
   project_dir=""
 else
-  project_dir="${ZCODE_PROJECT_DIR:-${WORKBUDDY_PROJECT_DIR:-${CODEBUDDY_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}}}"
+  project_dir="${ZCODE_PROJECT_DIR:-${WORKBUDDY_PROJECT_DIR:-${CODEBUDDY_PROJECT_DIR:-${QODER_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}}}}"
 fi
 if [ -z "$project_dir" ] && [ -n "$hook_input" ]; then
   resolve_runtime

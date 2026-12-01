@@ -40,7 +40,7 @@ The full behaviour list behind the short summary in `SKILL.md`.
   `<git-dir>/auto-commit.lock`; a stale lock left by a killed hook is reclaimed
   on the next turn.
 - A host re-enters `Stop` after another Stop hook blocks the turn and marks
-  that payload `stop_hook_active: true` (Claude Code, WorkBuddy) or
+  that payload `stop_hook_active: true` (Claude Code, Qoder, WorkBuddy) or
   `continuationActive: true` (Antigravity); such events are skipped so
   checkpoints cover completed turns only. The check is field-driven and applies
   to every agent that reports either field; hosts that omit them are
@@ -52,11 +52,12 @@ The full behaviour list behind the short summary in `SKILL.md`.
   before any git work. The hook itself never reads
   `~/.claude/.credentials.json` or the Keychain — authentication is the CLI's
   own.
-- Workspace config lives under `.zcode/` (ZCode) or `.agents/hooks.json`
-  (Antigravity). If that config file is not ignored, the auto-commit hook will
-  commit it itself.
-- Claude Code merges hooks from user settings, project `settings.json` and
-  project `settings.local.json`; every registered copy runs. Register the hook
+- Workspace config lives under `.zcode/` (ZCode), `.qoder/settings.local.json`
+  (Qoder) or `.agents/hooks.json` (Antigravity). If that config file is not
+  ignored, the auto-commit hook will commit it itself.
+- Claude Code and Qoder merge hooks from user settings, project
+  `settings.json` and project `settings.local.json` (under `.claude/` /
+  `.qoder/`); every registered copy runs. Register the hook
   in one file only — `install.cjs` refuses another merged file that already has
   it, so do not also add it by hand to `settings.json`.
 - Claude Code's `disableAllHooks` / `allowManagedHooksOnly` (in any merged
