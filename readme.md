@@ -1,6 +1,6 @@
 # auto-commit-hook
 
-ZCode / WorkBuddy / Claude Code / Antigravity (agy) 的 git 自动检查点 skill：每个 agent 回合结束时自动把工作区变更提交一次 —— [Conventional Commits](https://www.conventionalcommits.org/zh-hans/v1.0.0/) 主题 + AI 生成的正文，模型不可用时退化为本地启发式；常见敏感文件（`.env`、密钥等）自动排除在提交之外；绝不阻塞回合。
+ZCode / WorkBuddy / Claude Code / Antigravity (agy) / Qoder 的 git 自动检查点 skill：每个 agent 回合结束时自动把工作区变更提交一次 —— [Conventional Commits](https://www.conventionalcommits.org/zh-hans/v1.0.0/) 主题 + AI 生成的正文，模型不可用时退化为本地启发式；常见敏感文件（`.env`、密钥等）自动排除在提交之外；绝不阻塞回合。
 
 ## 安装 skill
 
