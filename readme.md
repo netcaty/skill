@@ -24,7 +24,7 @@ clone 方式下脚本检测到旁边的 `auto-commit-hook/` 目录后会直接�
 
 ### 方式三：agent 对话框安装
 
-不敲命令，在 ZCode / WorkBuddy 的对话框直接输入 prompt，让 agent 代为安装：
+不敲命令，在 agent 的对话框直接输入 prompt，让 agent 代为安装：
 
 ```
 直接执行 curl -fsSL https://raw.githubusercontent.com/netcaty/skill/main/install.sh | bash
