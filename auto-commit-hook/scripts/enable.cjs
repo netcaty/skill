@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Resume a paused auto-commit hook by removing the marker created by
-// disable.cjs. The hook registration was never removed, so no install is
-// needed and the next Stop runs normally.
+// Resume a paused auto-commit hook by removing the marker created by disable.cjs.
 "use strict";
 
 const lib = require("./lib.cjs");

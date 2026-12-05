@@ -12,29 +12,17 @@ const SCRIPT_NAME = "auto-commit.sh";
 const HELPER_NAME = "auto-commit-msg.cjs";
 const DEFAULT_TIMEOUT_MS = 30000;
 
-// The two hook files install.cjs copies to the agent's asset directory. The
-// bundler/checkout side of the pair is ASSET_DIR.
+// The two hook files install.cjs copies to the agent's asset directory.
 const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 
-// ---------------------------------------------------------------------------
 // Agent registry — the authoritative install-side facts per supported agent.
-// detectAgent() picks a profile and every install-side feature (asset dir,
-// hook config location, hook JSON schema) goes through it. Adding an agent
-// (e.g. dsh) means adding one defineAgent() entry here; only when its hook
-// format or commit-message model source is genuinely new does it also need a
-// HOOK_SCHEMA_WRITERS entry (below) / a MODEL_SOURCES entry in
-// hooks/auto-commit-msg.cjs plus an optional marker line in the detection
-// table of hooks/auto-commit.sh.
+// Adding an agent means adding one defineAgent() entry here; a genuinely new
+// hook format or model source also needs a HOOK_SCHEMA_WRITERS entry (below),
+// a MODEL_SOURCES entry in hooks/auto-commit-msg.cjs and a marker line in the
+// detection table of hooks/auto-commit.sh.
 //
-// priority is the detection order: brand-specific prefixes must win over
-// shared ones (WorkBuddy exports the CODEBUDDY_*/CLAUDE_* pair and ZCode
-// exports a CLAUDE_* pair too, and a Claude session started inside an agy
-// terminal inherits ANTIGRAVITY_CONVERSATION_ID), so workbuddy (10) <
-// zcode (20) < claude (30) < qoder (35) < agy (40). Qoder exports
-// CLAUDE_PROJECT_DIR but none of Claude's own markers, and a Claude session
-// inside a Qoder terminal keeps CLAUDECODE, so claude is checked first. A
-// plain shell matches no profile and falls back to FALLBACK_AGENT.
-// ---------------------------------------------------------------------------
+// priority is the detection order: brand-specific markers must win over shared
+// ones (several hosts export the same CLAUDE_*/CODEBUDDY_* markers).
 
 const FALLBACK_AGENT = "zcode";
 const AGY_HOOK_NAME = "auto-commit";
@@ -72,8 +60,7 @@ const AGENT_PROFILES = {
     detect(env) {
       // WorkBuddy 5.12 no longer exports WB_SHT_INSTDIR,
       // WORKBUDDY_NODE_FALLBACK_EXEC_PATH, WORKBUDDY_*_APP_INSTALL_DIR or
-      // WORKBUDDY_PROJECT_DIR; detection relies on the markers below. The hook
-      // still accepts WORKBUDDY_PROJECT_DIR as a legacy project-dir hint.
+      // WORKBUDDY_PROJECT_DIR (the hook still accepts the last as a legacy hint).
       return /\bworkbuddy\b/i.test(env.WORKBUDDY_PRODUCT_NAME || "") ||
         !!(env.WORKBUDDY_APP_NAME || env.WORKBUDDY_APP_PATH ||
           env.WORKBUDDY_IS_PACKAGED);
@@ -104,8 +91,7 @@ const AGENT_PROFILES = {
     },
     // Claude Code merges user settings with both project files. The hook
     // command embeds this machine's bash path, so the project scope targets
-    // settings.local.json (personal, normally gitignored); settings.json is
-    // team-shared and would be committed with a path that breaks teammates.
+    // the personal settings.local.json; settings.json is team-shared.
     configPaths(project, home) {
       return {
         workspace: path.join(project, ".claude", "settings.local.json"),
@@ -117,10 +103,8 @@ const AGENT_PROFILES = {
   qoder: defineAgent({
     name: "qoder",
     priority: 35,
-    // Verified against .qoder/hook-dump/last-stop.json: the hook env carries
-    // QODER_PROJECT_DIR/QODER_HOME/QODER_CONFIG_DIR/QODER_HOOK_SOURCE; the
-    // tool-shell env additionally sets QODER_CLI. QODER_PROJECT_DIR is the
-    // documented hook variable (docs.qoder.com/cli/hooks).
+    // QODER_PROJECT_DIR is the documented hook variable
+    // (docs.qoder.com/cli/hooks); QODER_CLI is only set in the tool shell.
     detect(env) {
       return !!(env.QODER_PROJECT_DIR || env.QODER_HOOK_SOURCE || env.QODER_CLI ||
         env.QODER_CONFIG_DIR || env.QODER_HOME);
@@ -128,9 +112,8 @@ const AGENT_PROFILES = {
     installDir(home) {
       return path.join(home, ".qoder", "hooks", "auto-commit");
     },
-    // Qoder merges user settings with both project files, exactly like
-    // Claude Code. The hook command embeds this machine's bash path, so the
-    // project scope targets settings.local.json (personal, gitignored).
+    // Like Claude Code: the hook command embeds this machine's bash path, so
+    // the project scope targets the personal settings.local.json.
     configPaths(project, home) {
       return {
         workspace: path.join(project, ".qoder", "settings.local.json"),
@@ -142,16 +125,12 @@ const AGENT_PROFILES = {
   agy: defineAgent({
     name: "agy",
     priority: 40,
-    // Verified against .agents/hook-dump/last-stop.json: Antigravity exposes
-    // ANTIGRAVITY_CONVERSATION_ID in both hook and tool environments.
     detect(env) {
       return !!env.ANTIGRAVITY_CONVERSATION_ID;
     },
     installDir(home) {
       return path.join(home, ".gemini", "hooks", "auto-commit");
     },
-    // Antigravity discovers project hooks in .agents/hooks.json and global
-    // hooks in ~/.gemini/config/hooks.json.
     configPaths(project, home) {
       return {
         workspace: path.join(project, ".agents", "hooks.json"),
@@ -168,10 +147,7 @@ function getAgentProfile(agent) {
   return AGENT_PROFILES[agent] || null;
 }
 
-// Each agent gets its own asset copy, so uninstalling one never breaks the
-// others on a machine that runs several of them. Unknown agents fall back to
-// the zcode copy, matching the pre-registry behavior (parseArgs rejects them
-// at the CLI level anyway).
+// Each agent gets its own asset copy, so uninstalling one never breaks the others.
 function installDir(agent) {
   const profile = getAgentProfile(agent) || AGENT_PROFILES[FALLBACK_AGENT];
   return profile.installDir(os.homedir());
@@ -179,17 +155,9 @@ function installDir(agent) {
 function installScript(agent) { return path.join(installDir(agent), SCRIPT_NAME); }
 function installHelper(agent) { return path.join(installDir(agent), HELPER_NAME); }
 function stateFile(agent) { return path.join(installDir(agent), "install-state.json"); }
-// Kept for compatibility with the zcode default.
-const INSTALL_DIR = installDir("zcode");
-const INSTALL_SCRIPT = installScript("zcode");
-const INSTALL_HELPER = installHelper("zcode");
-const STATE_FILE = stateFile("zcode");
 
-// Same env-prefix detection the hook script uses at runtime: the installer
-// typically runs inside an agent session, which advertises its host the same
-// way. Profiles are consulted in priority order (see AGENT_PROFILES); a plain
-// shell matches none and falls back to FALLBACK_AGENT, preserving the
-// historical zcode default.
+// Same env-prefix detection as the marker table in hooks/auto-commit.sh; keep
+// both in sync.
 function detectAgent() {
   const profiles = Object.values(AGENT_PROFILES).sort((a, b) => a.priority - b.priority);
   for (const profile of profiles) {
@@ -300,10 +268,9 @@ function projectDir(opts) {
   const project = path.resolve(opts.project || process.env.CODEBUDDY_PROJECT_DIR ||
     process.env.QODER_PROJECT_DIR || process.env.CLAUDE_PROJECT_DIR ||
     process.env.ZCODE_PROJECT_DIR || process.cwd());
-  // The scripts can be invoked from anywhere (scripts/run.sh resolves its own
-  // directory), but they used to be run after cd'ing into the skill directory,
-  // which made workspace scope target the skill itself. Warn once instead of
-  // silently installing a project hook into the skill checkout.
+  // The scripts can be invoked from anywhere, but they used to be run from the
+  // skill directory, which made workspace scope target the skill itself. Warn
+  // once instead of silently installing a project hook into the skill checkout.
   if (opts.scope === "workspace" && !opts.project && !warnedSkillDir &&
       samePath(project, SKILL_ROOT)) {
     warnedSkillDir = true;
@@ -311,12 +278,6 @@ function projectDir(opts) {
       project + "); run from the target repository or pass --project <dir>");
   }
   return project;
-}
-
-// WorkBuddy's CLI home is fixed at ~/.workbuddy; the settings.json name
-// follows the verified project-level layout. No env-var lookup.
-function workbuddyHome() {
-  return path.join(os.homedir(), ".workbuddy");
 }
 
 function configPath(opts) {
@@ -353,9 +314,7 @@ function readConfig(file) {
 // config: a workspace config may be gitignored while its `.bak` sibling is
 // not, and the hook's own `git add -A` would then commit a copy of local
 // settings (which can contain tokens). The path hash keeps user, workspace
-// and --config targets that share a basename apart. The suffix is
-// agent-neutral: earlier versions wrote `.zcode-auto-commit.bak`, so an old
-// backup from that era can still sit next to the new one.
+// and --config targets that share a basename apart.
 function backupFile(file, agent) {
   const dir = path.join(installDir(agent), "backups");
   const hash = crypto.createHash("sha1").update(path.resolve(file)).digest("hex").slice(0, 8);
@@ -391,38 +350,23 @@ function previousEnabledValue(config) {
   return Object.prototype.hasOwnProperty.call(hooks, "enabled") ? hooks.enabled : "missing";
 }
 
-// Claude Code merges hooks from user settings, project settings.json and
-// project settings.local.json; disableAllHooks / allowManagedHooksOnly in any
-// of them stops a registered Stop hook from running. Best-effort: a managed
-// policy file cannot be read from here.
-function claudeSettingsFiles(project) {
-  const home = os.homedir();
-  return [
-    path.join(home, ".claude", "settings.json"),
-    path.join(project, ".claude", "settings.json"),
-    path.join(project, ".claude", "settings.local.json")
-  ];
-}
-
-// Qoder merges the same three-layer layout under .qoder (verified against
-// docs.qoder.com/cli/hooks and the probe registration in this repo).
-function qoderSettingsFiles(project) {
-  const home = os.homedir();
-  return [
-    path.join(home, ".qoder", "settings.json"),
-    path.join(project, ".qoder", "settings.json"),
-    path.join(project, ".qoder", "settings.local.json")
-  ];
-}
-
+// Claude Code (likewise Qoder under .qoder) merges hooks from user settings,
+// project settings.json and project settings.local.json; disableAllHooks /
+// allowManagedHooksOnly in any of them stops a registered Stop hook. A managed
+// policy file cannot be read from here, so this is best-effort.
 function mergedSettingsFiles(agent, project) {
-  return agent === "qoder" ? qoderSettingsFiles(project) : claudeSettingsFiles(project);
+  const dir = agent === "qoder" ? ".qoder" : ".claude";
+  return [
+    path.join(os.homedir(), dir, "settings.json"),
+    path.join(project, dir, "settings.json"),
+    path.join(project, dir, "settings.local.json")
+  ];
 }
 
 function claudeDisableFlags(project) {
   const out = [];
   const seen = new Set();
-  for (const file of claudeSettingsFiles(project)) {
+  for (const file of mergedSettingsFiles("claude", project)) {
     const key = path.resolve(file).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -473,9 +417,8 @@ function eachNamedHook(config, fn) {
 }
 
 // The hosts lay hooks out differently: ZCode nests them under
-// hooks.events.<Event>[], WorkBuddy/Claude hang arrays directly off
-// hooks.<Event>[], and Antigravity places named hook objects directly at the
-// root of hooks.json. Iterate all three uniformly.
+// hooks.events.<Event>[], WorkBuddy/Claude/Qoder hang arrays directly off
+// hooks.<Event>[], and Antigravity puts named hook objects at the root.
 function eventArrays(hooks) {
   const out = [];
   if (!hooks || typeof hooks !== "object") return out;
@@ -545,7 +488,6 @@ function stripOurHooks(hooks) {
     if (kept.length) container[event] = kept;
     else delete container[event];
   }
-  // Drop the events wrapper when the last zcode event array is gone.
   if (hooks && hooks.events && typeof hooks.events === "object" &&
       Object.keys(hooks.events).length === 0) {
     delete hooks.events;
@@ -594,47 +536,31 @@ function stripConfigHooks(config) {
   return removed;
 }
 
-// Hook JSON schema writers, keyed by AGENT_PROFILES[...].hookSchema. A new
-// agent needs an entry here only when its hook layout is genuinely new; the
-// prologue (hooks object validation + stripOurHooks) is shared below.
+// Hook JSON schema writers, keyed by AGENT_PROFILES[...].hookSchema; the
+// prologue (hooks object validation + stripOurHooks) is in ensureStopHook.
+// commandFlat: WorkBuddy, Claude Code and Qoder use flat hooks.Stop[] with a
+// quoted command string, no hooks.enabled and no events layer, whole-second
+// timeout; statusMessage is only added where it is known to be supported.
+const commandFlat = statusMessage => function (hooks, bash, script, timeoutMs) {
+  if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
+    throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
+  }
+  if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
+  const hook = {
+    type: "command",
+    command: hookCommandWorkbuddy(bash, script),
+    timeout: Math.max(1, Math.round(timeoutMs / 1000))
+  };
+  if (statusMessage) hook.statusMessage = statusMessage;
+  hooks.Stop.push({ hooks: [hook] });
+  return hooks;
+};
+
 const HOOK_SCHEMA_WRITERS = {
-  // WorkBuddy: flat hooks.Stop[] with a quoted command string; no
-  // hooks.enabled and no events layer; whole-second timeout. (Verified
-  // against a real .workbuddy/settings.json entry.)
-  "command-flat"(hooks, bash, script, timeoutMs) {
-    if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
-      throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
-    }
-    if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
-    hooks.Stop.push({
-      hooks: [{
-        type: "command",
-        command: hookCommandWorkbuddy(bash, script),
-        timeout: Math.max(1, Math.round(timeoutMs / 1000))
-      }]
-    });
-    return hooks;
-  },
-  // Claude Code uses the same command-string family; matcher is optional and
-  // irrelevant for Stop (the verified probe config omits it), timeout is whole
-  // seconds, and statusMessage is supported. No hooks.enabled here either.
-  "command-flat-claude"(hooks, bash, script, timeoutMs) {
-    if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
-      throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
-    }
-    if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
-    hooks.Stop.push({
-      hooks: [{
-        type: "command",
-        command: hookCommandWorkbuddy(bash, script),
-        timeout: Math.max(1, Math.round(timeoutMs / 1000)),
-        statusMessage: "Running Auto-commit Hook"
-      }]
-    });
-    return hooks;
-  },
-  // Antigravity (agy) hooks.json: top-level named hook map, flat Stop[]
-  // handler list (no hooks wrapper), whole-second timeout.
+  "command-flat": commandFlat(""),
+  "command-flat-claude": commandFlat("Running Auto-commit Hook"),
+  // Antigravity (agy): top-level named hook map, flat Stop[] handler list,
+  // whole-second timeout.
   "named-flat"(config, bash, script, timeoutMs) {
     if (config[AGY_HOOK_NAME] !== undefined && !isPlainObject(config[AGY_HOOK_NAME])) {
       throw new Error("Existing '" + AGY_HOOK_NAME + "' value is not a JSON object; refusing to modify it");
@@ -654,8 +580,7 @@ const HOOK_SCHEMA_WRITERS = {
     return config;
   },
   // ZCode nests entries under hooks.events.<Event>[] as process argv and
-  // requires hooks.enabled: true (required for configuration-file hooks; the
-  // installer warns when it also enables other hooks in the file).
+  // requires hooks.enabled: true.
   "process-events"(hooks, bash, script, timeoutMs) {
     if (hooks.events !== undefined &&
         (hooks.events === null || typeof hooks.events !== "object" || Array.isArray(hooks.events))) {
@@ -706,9 +631,8 @@ function winSlashPath(p) {
   return path.resolve(p).replace(/\\/g, "/");
 }
 
-// Command-string hook agents (workbuddy, claude) take a single shell string
-// with quoted, forward-slash paths (verified against a real
-// .workbuddy/settings.json entry).
+// A single shell string with quoted, forward-slash paths (verified against a
+// real .workbuddy/settings.json entry).
 function hookCommandWorkbuddy(bash, script) {
   return '"' + winSlashPath(bash) + '" "' + winSlashPath(script) + '"';
 }
@@ -739,10 +663,9 @@ function findBash(agent) {
     const bundled = process.env.CODEBUDDY_CODE_GIT_BASH_PATH;
     if (bundled && isFile(bundled)) return path.resolve(bundled);
   }
-  // Claude Code exports the bash it uses for hook commands (and points SHELL
-  // at it in Git Bash mode); Qoder likewise points SHELL at its bundled Git
-  // Bash (verified against .qoder/hook-dump/last-stop.env.txt). Prefer that
-  // exact binary for the registration.
+  // Claude Code exports the bash it uses for hook commands (and points SHELL at
+  // it in Git Bash mode); Qoder likewise points SHELL at its bundled Git Bash.
+  // Prefer that exact binary for the registration.
   if (agent === "claude" || agent === "qoder") {
     for (const candidate of [process.env.CLAUDE_CODE_GIT_BASH_PATH, process.env.SHELL]) {
       if (candidate && /(^|[\\/])bash(\.exe)?$/i.test(candidate) && isFile(candidate)) {
@@ -845,10 +768,8 @@ function readState(agent) {
   return { version: 1, installs: {} };
 }
 
-// Last commit attempt outcome written by hooks/auto-commit.sh. Expected skips
-// (clean tree, not a repo) leave it untouched; ok/error are recorded, and a
-// run whose changes were all excluded by the sensitive gate is recorded as ok
-// with skipped: "sensitive".
+// Written by hooks/auto-commit.sh; expected skips (clean tree, not a repo)
+// leave it untouched.
 function readLastRun(agent) {
   try {
     const data = JSON.parse(fs.readFileSync(
@@ -859,12 +780,8 @@ function readLastRun(agent) {
   }
 }
 
-// Pause marker: a file in the agent's asset directory that makes
-// hooks/auto-commit.sh exit before any git work. The hook registration stays
-// untouched, so pausing and resuming need no config rewrite and take effect on
-// the next Stop. install.cjs deliberately preserves the marker (refreshing the
-// assets must not silently re-enable the hook); uninstall clears it so a later
-// install starts enabled.
+// Makes hooks/auto-commit.sh exit before any git work; install keeps the
+// marker, uninstall clears it.
 function pauseFile(agent) { return path.join(installDir(agent), "disabled.json"); }
 
 function readPause(agent) {
@@ -908,9 +825,6 @@ function clearPause(agent) {
   return existed;
 }
 
-// Config files that currently register this agent's hook: the standard user
-// scope, the workspace scope when a project was named, an explicit --config,
-// and every config recorded at install time.
 function hookedConfigs(opts, state) {
   const files = new Set();
   files.add(configPath(Object.assign({}, opts, { scope: "user", config: "" })));
@@ -959,19 +873,15 @@ function installStatusIn(file) {
   }
 }
 
-// ---------------------------------------------------------------------------
 // Update detection — the skill lives in three places that go stale
-// independently: this checkout/skill directory (SKILL_ROOT), the staged skill
-// directory (~/.agents/skills/auto-commit-hook/, written by install.sh) and
-// the agent's asset copy (installDir(), written by install.cjs). status.cjs
-// hashes the files under them and reports which pairs differ; the skill-dir
-// comparison walks the source, so no file list has to be maintained.
-// ---------------------------------------------------------------------------
+// independently: this checkout (SKILL_ROOT), the staged skill directory
+// (~/.agents/skills/auto-commit-hook/, written by install.sh) and the agent's
+// asset copy (installDir(), written by install.cjs). status.cjs hash-compares
+// them; walking the source means no file list has to be maintained.
 
 // Editor/OS droppings that never count as drift.
 const IGNORED_FILES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 
-// Recursively list regular files under `dir` as forward-slash relative paths.
 function listFiles(dir, prefix) {
   const out = [];
   const entries = fs.readdirSync(dir, { withFileTypes: true })
@@ -985,22 +895,16 @@ function listFiles(dir, prefix) {
   return out;
 }
 
-// Where install.sh stages the skill directory (same default and env override
-// as its SKILL_DIR).
+// Same default and env override as SKILL_DIR in install.sh.
 function skillInstallDir() {
   return process.env.AUTOCOMMIT_INSTALL_DIR ||
     path.join(os.homedir(), ".agents", "skills", "auto-commit-hook");
 }
 
-// ---------------------------------------------------------------------------
-// User configuration (`<skill-dir>/config.json`), written only by
-// scripts/config.cjs and read here by status/install helpers. This is not the
-// host hook-registration config above (configPath/readConfig). Priority is per
-// key: environment variable > config.json > default/session provider.
-//
+// User configuration (<skill-dir>/config.json), written only by
+// scripts/config.cjs. Not the host hook-registration config above.
 // hooks/auto-commit-msg.cjs ships standalone and has its own copy of this
 // reader; keep the parsing and validation rules in sync.
-// ---------------------------------------------------------------------------
 
 const USER_CONFIG_NAME = "config.json";
 const USER_CONFIG_MAX_BYTES = 64 * 1024;
@@ -1089,8 +993,7 @@ function parseMs(value) {
   return null;
 }
 
-// Parse one `config --set key=value` value. Throws on invalid input: the CLI
-// reports explicit user mistakes, unlike the hook which fails open.
+// Throws on invalid input, unlike the hook's fail-open reader.
 function validateConfigValue(key, raw) {
   if (USER_CONFIG_MS_KEYS.includes(key)) {
     if (!/^\d+$/.test(String(raw).trim())) {
@@ -1138,8 +1041,8 @@ function writeUserConfig(data) {
   return file;
 }
 
-// Read-only view used by `config --show`: per key, the winning value and its
-// source. Never exposes an unmasked key to callers that print it.
+// Read-only view used by `config --show`; never exposes an unmasked key to
+// callers that print it.
 function effectiveConfig() {
   const read = readUserConfig();
   const data = read.data || {};
@@ -1233,9 +1136,8 @@ function hashFile(file) {
   }
 }
 
-// Hash-compare `files` (or every file under srcDir when omitted) between two
-// directories. Missing files are reported separately from differing content so
-// a caller can tell an incomplete install from a stale one.
+// Missing files are reported separately from differing content so a caller
+// can tell an incomplete install from a stale one.
 function compareDirs(srcDir, dstDir, files) {
   const result = { same: true, differing: [], missingInSrc: [], missingInDst: [] };
   let list;
@@ -1256,10 +1158,6 @@ function compareDirs(srcDir, dstDir, files) {
   return result;
 }
 
-// The local checkout to update from: --source flag, AUTOCOMMIT_SOURCE_DIR,
-// config.json sourceDir, then the .source.json install.sh writes (local mode
-// only). Empty string when nothing records a checkout — the caller falls back
-// to SKILL_ROOT or to install.sh's download mode.
 function resolveSourceDir(flag) {
   if (flag) return path.resolve(flag);
   if (process.env.AUTOCOMMIT_SOURCE_DIR) {
@@ -1293,10 +1191,8 @@ function gitCheck(project) {
   }
 }
 
-// Classify a failed gitCheck so install and status give the same advice: only
-// the ownership failure has the safe.directory remedy; a plain non-repository
-// is an expected skip for a user-scope hook, and anything else (missing git,
-// unreadable path) is reported as-is.
+// Only the ownership failure has the safe.directory remedy; a non-repository
+// is an expected skip for a user-scope hook.
 function gitProblem(detail) {
   const first = String(detail || "git rev-parse failed").trim().split(/\r?\n/)[0];
   if (/dubious ownership/i.test(first)) return { kind: "ownership", detail: first };
@@ -1316,84 +1212,20 @@ function hookSummary(hook) {
   };
 }
 
+// Only exports consumed by scripts/*.cjs or tests/*.test.cjs are listed.
 module.exports = {
-  SKILL_ROOT,
-  ASSET_DIR,
-  ASSET_FILES,
-  AGENTS,
-  AGENT_PROFILES,
-  FALLBACK_AGENT,
-  getAgentProfile,
-  HOOK_SCHEMA_WRITERS,
-  INSTALL_DIR,
-  INSTALL_SCRIPT,
-  INSTALL_HELPER,
-  STATE_FILE,
-  DEFAULT_TIMEOUT_MS,
-  skillInstallDir,
-  userConfigFile,
-  readUserConfig,
-  maskSecret,
-  normalizeModels,
-  validateConfigValue,
-  writeUserConfig,
-  effectiveConfig,
-  USER_CONFIG_SETTABLE_KEYS,
-  USER_CONFIG_MS_KEYS,
-  USER_CONFIG_KNOWN_KEYS,
-  USER_CONFIG_MS_MIN,
-  USER_CONFIG_MS_MAX,
-  hashFile,
-  compareDirs,
-  resolveSourceDir,
-  parseArgs,
-  detectAgent,
-  projectDir,
-  workbuddyHome,
-  installDir,
-  installScript,
-  installHelper,
-  stateFile,
-  configPath,
-  otherConfigPath,
-  readConfig,
-  writeConfig,
-  backupFile,
-  isFile,
-  previousEnabledValue,
-  claudeSettingsFiles,
-  qoderSettingsFiles,
-  mergedSettingsFiles,
-  claudeDisableFlags,
-  isOurHook,
-  countOurHooks,
-  countAllHooks,
-  findOurHook,
-  namedHookEnabled,
-  stripOurHooks,
-  stripConfigHooks,
-  ensureStopHook,
-  eventArrays,
-  winSlashPath,
-  hookCommandWorkbuddy,
-  hookCommandAgy,
-  hookCommandForAgent,
-  findBash,
-  toPosixPath,
-  installAssets,
-  readState,
-  writeState,
-  readLastRun,
-  isoLocal,
-  pauseFile,
-  readPause,
-  writePause,
-  clearPause,
-  hookedConfigs,
-  recordInstall,
-  takeInstallState,
-  installStatusIn,
-  gitCheck,
-  gitProblem,
-  hookSummary
+  SKILL_ROOT, ASSET_DIR, ASSET_FILES, FALLBACK_AGENT,
+  skillInstallDir, userConfigFile, readUserConfig, maskSecret, normalizeModels,
+  validateConfigValue, writeUserConfig, effectiveConfig, USER_CONFIG_KNOWN_KEYS,
+  compareDirs, resolveSourceDir,
+  parseArgs, detectAgent, projectDir,
+  installDir, installScript, installHelper, stateFile,
+  configPath, otherConfigPath, readConfig, writeConfig, isFile,
+  previousEnabledValue, mergedSettingsFiles, claudeDisableFlags,
+  countOurHooks, countAllHooks, findOurHook, namedHookEnabled, stripConfigHooks,
+  ensureStopHook, hookCommandForAgent, findBash, toPosixPath, installAssets,
+  readState, writeState, readLastRun, isoLocal,
+  pauseFile, readPause, writePause, clearPause, hookedConfigs,
+  recordInstall, takeInstallState, installStatusIn,
+  gitCheck, gitProblem, hookSummary
 };

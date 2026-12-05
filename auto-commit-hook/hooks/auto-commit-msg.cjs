@@ -1,131 +1,17 @@
 #!/usr/bin/env node
 // ZCode auto-commit message generator, called by auto-commit.sh.
 //
-// stdin : Stop hook JSON payload - last_assistant_message (or
-//         lastAssistantMessage) is read; when omitted, the last assistant text
-//         message is extracted from transcript_path (Claude Code) or
-//         transcriptPath (Antigravity / agy); everything else is ignored.
-// env   : CHANGED_FILE                changed file paths, NUL separated, from
-//                                     `git diff --cached --name-only -z`; the
-//                                     exact git spelling, so paths with
-//                                     non-ASCII bytes or spaces still match
-//         DIFF_FILE                    file holding the staged diff (HEAD vs
-//                                     index, pre-clipped by the shell). Screen
-//                                     input for both the deterministic secret
-//                                     scan below and the model layer
-//         SENSITIVE_OUT                output file: newline-separated staged
-//                                     paths to unstage. Holds the deterministic
-//                                     content-scan hits plus any path the model
-//                                     flagged; it is written even when the
-//                                     model is disabled, unavailable or fails,
-//                                     so screening never silently disappears
-//         AI_STATUS_OUT                output file: compact JSON describing how
-//                                     the commit message was produced (status
-//                                     ok | disabled | skipped | unavailable |
-//                                     error, provider source, model, timings,
-//                                     checked sources or per-model errors), plus
-//                                     a "sensitive" summary of the screening
-//                                     call and the deterministic scan;
-//                                     auto-commit.sh embeds it verbatim as the
-//                                     "ai" field of last-run.json
-//         AUTOCOMMIT_AGENT             agent type from auto-commit.sh (zcode |
-//                                     workbuddy | codebuddy:* | claude | qoder |
-//                                     agy | unknown); selects the model source
-//                                     below
-//         WORKBUDDY_VLM_CHAT_URL / _AUTH_TOKEN / _CONTEXT
-//                                     loopback chat proxy the WorkBuddy desktop
-//                                     app injects into each session; used when
-//                                     the agent is workbuddy/codebuddy (or, for
-//                                     unknown agents, when all three are set)
-//         ZCODE_PERSONAL_PROVIDER_CONFIG_FILE
-//                                     session provider config ZCode injects into
-//                                     the hook env; the zcode path follows it so
-//                                     the hook runs on the same provider the
-//                                     session itself uses. The first rule with a
-//                                     baseUrl and an access.apiKey wins (id is
-//                                     user-set, never used for selection); its
-//                                     api.type decides request style and auth
-//                                     (anthropic-messages and
-//                                     openai-chat-completions both supported),
-//                                     models are tried in modelOrder order
-//         ANTHROPIC_BASE_URL / _AUTH_TOKEN / _API_KEY
-//                                     the Claude Code session's Anthropic
-//                                     endpoint; used when the agent is claude
-//                                     (or, for unknown agents, when the other
-//                                     sources are unavailable). There is no
-//                                     provider config file on the Claude Code
-//                                     side. Without these (or a complete
-//                                     manual endpoint in config.json) the
-//                                     claude path falls back to the local
-//                                     `claude -p` below.
-//         claude -p fallback          when no direct endpoint credentials exist,
-//                                     the helper runs the installed Claude Code
-//                                     CLI and lets it authenticate from its own
-//                                     login (subscription OAuth or whatever the
-//                                     CLI is configured with). The hook never
-//                                     reads credential files or the Keychain,
-//                                     and never uses --bare (which refuses
-//                                     OAuth). The child runs in a temporary cwd,
-//                                     with tools off where supported, an added
-//                                     settings layer disabling all hooks, and
-//                                     AUTOCOMMIT_IN_HOOK=1 so any Stop event it
-//                                     might still fire is a no-op. Always asks
-//                                     for --model haiku (fixed, not
-//                                     configurable): a commit message does not
-//                                     need a larger model
-//         ANTHROPIC_MODEL / ANTHROPIC_SMALL_FAST_MODEL /
-//         ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL /
-//         CLAUDE_CODE_MODEL_CAPABILITIES
-//                                     Claude Code model candidates, tried in
-//                                     that order. Real sessions often set only
-//                                     the DEFAULT_* mappings and the
-//                                     capabilities list, never ANTHROPIC_MODEL
-//                                     itself
-//         AUTOCOMMIT_CONFIG            alternate config.json path
-//         AUTOCOMMIT_NO_AI             disable both model calls (the
-//                                     deterministic content scan still runs);
-//                                     1/true/yes/on disable, 0/false/no/off
-//                                     explicitly enable and override config
-//         AUTOCOMMIT_NO_AI_SCREEN      disable only the model sensitive-content
-//                                     screen; messages stay model-generated and
-//                                     the deterministic scan still runs
-//         AUTOCOMMIT_PROVIDER_CONFIG   override provider_config.json path
-//         AUTOCOMMIT_LLM_URL / _KEY    endpoint overrides
-//         AUTOCOMMIT_LLM_MODEL         comma-separated candidate models; default
-//                                     is the provider's modelOrder (ZCode), the
-//                                     session model env (WorkBuddy) or
-//                                     ANTHROPIC_MODEL (claude), tried in order
-//                                     until one succeeds. Does not affect the
-//                                     claude -p fallback, which always uses
-//                                     haiku
-//         AUTOCOMMIT_CLAUDE_BIN        explicit claude executable for the
-//                                     fallback; default is config.json
-//                                     claudeBin, then CLAUDE_CODE_EXECPATH,
-//                                     then a PATH lookup
-//         AUTOCOMMIT_AI_TIMEOUT_MS     per-model timeout, per call (default 8000
-//                                     over HTTP, 18000 for claude -p)
-//         AUTOCOMMIT_AI_TOTAL_MS       budget per call (default 13000 over HTTP,
-//                                     20000 for claude -p); the call runs in
-//                                     parallel with the other one
-//
-// config.json (written by scripts/config.cjs, read-only here) carries the same
-// runtime settings as flat keys — url, key, model, noAi, claudeBin,
-// aiTimeoutMs, aiTotalMs — and each environment variable above outranks its
-// config key. A complete url+key+model trio is the manual endpoint; the other
-// keys are settings only and never change which provider is selected.
-// stdout: the commit message text, or nothing when no model produced a usable
-//         draft; auto-commit.sh then writes the file-list fallback ("chore:
-//         update ...") from the index left after both exclusion layers.
-//
-// Each turn makes two independent model calls, started together:
-//   - message: the agent's final reply -> Conventional Commits subject + body
-//     (small, no diff, 600 output tokens);
-//   - screening: staged paths + added lines only -> sensitiveFiles, with a
-//     recall-biased policy and a small output budget. It is a separate call so
-//     it cannot truncate or break the message, and vice versa; its outcome is
-//     recorded under "sensitive" and never blocks the message path.
-// Any model failure leaves the message to the shell's deterministic file list;
-// the deterministic screening always runs, so the hook never blocks the turn.
+// stdin  : Stop hook JSON payload; the agent's final reply comes from
+//          last_assistant_message / lastAssistantMessage, or from the last
+//          assistant text entry of transcript_path / transcriptPath.
+// stdout : the commit message, or nothing (the shell then writes its
+//          file-list fallback).
+// In     : CHANGED_FILE (staged paths, NUL separated), DIFF_FILE (staged diff).
+// Out    : SENSITIVE_OUT (staged paths to unstage), AI_STATUS_OUT (JSON record
+//          of how the message was produced; auto-commit.sh embeds it in
+//          last-run.json as "ai").
+// Model sources, config.json and the AUTOCOMMIT_* / session variables are
+// documented in references/environment.md and references/troubleshooting.md.
 "use strict";
 
 const { spawn } = require("child_process");
@@ -135,9 +21,8 @@ const path = require("path");
 
 const TYPES = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"];
 
-// claude -p fallback: budgets and output caps. The child is a full CLI
-// cold-start, so it gets a longer budget than the HTTP path while still
-// leaving the 30 s host hook timeout room for git work.
+// claude -p fallback budgets and output caps: a full CLI cold-start needs more
+// time than HTTP, while leaving the 30 s host hook timeout room for git work.
 const CLI_STDOUT_CAP = 1024 * 1024;
 const CLI_STDERR_CAP = 16 * 1024;
 const CLI_ATTEMPT_DEFAULT = 18000;
@@ -161,15 +46,10 @@ const CLI_ENV_DROP = [
   "WORKBUDDY_VLM_AUTH_TOKEN", "WORKBUDDY_VLM_CONTEXT"
 ];
 
-// ---------------------------------------------------------------------------
-// User configuration — <skill-dir>/config.json. Read-only here: only
-// scripts/config.cjs writes the file. Priority is per key:
-// environment variable > config.json > default/session provider.
-//
-// This script ships standalone (the agent asset dir has no scripts/lib.cjs),
-// so the reader duplicates the one in scripts/lib.cjs on purpose; keep the
-// parsing and validation rules in sync.
-// ---------------------------------------------------------------------------
+// User configuration — <skill-dir>/config.json, read-only here (only
+// scripts/config.cjs writes it). This script ships standalone (the agent asset
+// dir has no scripts/lib.cjs), so this reader duplicates the one in
+// scripts/lib.cjs on purpose; keep the parsing and validation rules in sync.
 const USER_CONFIG_BASENAME = "config.json";
 const USER_CONFIG_MAX_BYTES = 64 * 1024;
 const USER_CONFIG_MS_MIN = 1000;
@@ -180,8 +60,7 @@ function userConfigFile() {
   return path.join(os.homedir(), ".agents", "skills", "auto-commit-hook", USER_CONFIG_BASENAME);
 }
 
-// Never throws. A malformed or unreadable file is treated as absent so the
-// hook fails open.
+// Never throws: a malformed or unreadable file is treated as absent (fail open).
 function readUserConfig() {
   const file = userConfigFile();
   const result = { file, exists: false, data: {}, error: "" };
@@ -240,7 +119,6 @@ function parseMs(value) {
   return null;
 }
 
-// Resolve every runtime setting once: env > config.json > default/session.
 // Invalid values are skipped with a problem string, never thrown.
 function runtimeSettings() {
   const read = readUserConfig();
@@ -314,8 +192,7 @@ function runtimeSettings() {
   };
 }
 
-// Null when AI is enabled; otherwise the diagnostic reason. The env reason
-// string stays exactly "AUTOCOMMIT_NO_AI=1" (status output and tests rely on it).
+// The env reason string stays exactly "AUTOCOMMIT_NO_AI=1" (status output and tests rely on it).
 function noAiReason(settings) {
   const resolved = settings || runtimeSettings();
   if (!resolved.noAi.value) return null;
@@ -324,8 +201,6 @@ function noAiReason(settings) {
     : "config.json noAi=true";
 }
 
-// Model screening only: the deterministic content scan still runs, and commit
-// messages are still model-generated.
 function noAiScreenReason(settings) {
   const resolved = settings || runtimeSettings();
   if (!resolved.noAiScreen.value) return null;
@@ -334,26 +209,14 @@ function noAiScreenReason(settings) {
     : "config.json noAiScreen=true";
 }
 
-// Fallback message source: hosts or versions whose Stop payload omits
-// last_assistant_message point at a JSONL transcript instead. Scan backwards
-// from the end for the last main-chain assistant entry that actually has text
-// (tool_use-only and thinking-only entries, plus subagent sidechains, are
-// skipped). Only the tail of the file is read so a long session cannot balloon
-// the hook runtime.
+// Only the tail of the file is read so a long session cannot balloon the hook runtime.
 function lastAssistantFromTranscript(file) {
-  let path = String(file || "");
-  // Windows node cannot stat Git-Bash style /c/... paths; hand-written
-  // payloads and debugging scripts sometimes use them. Real agent payloads
-  // send native paths, so this is only a fallback.
-  if (process.platform === "win32") {
-    const m = /^\/([a-z])\/(.*)$/i.exec(path);
-    if (m) path = m[1].toUpperCase() + ":/" + m[2];
-  }
+  const native = nativePath(file);
   let text = "";
   try {
-    const size = fs.statSync(path).size;
+    const size = fs.statSync(native).size;
     const tail = Math.min(size, 4 * 1024 * 1024);
-    const fd = fs.openSync(path, "r");
+    const fd = fs.openSync(native, "r");
     try {
       const buf = Buffer.alloc(tail);
       fs.readSync(fd, buf, 0, tail, size - tail);
@@ -447,9 +310,8 @@ function inferTypeFromText(text) {
   return type;
 }
 
-// Staged paths in their exact git spelling. CHANGED_FILE is NUL separated and
-// therefore survives non-ASCII names, spaces and quotes; there is no
-// newline-separated fallback because that format cannot represent them.
+// NUL separated, so non-ASCII names, spaces and quotes survive (a
+// newline-separated format could not represent them).
 function changedFiles() {
   const file = process.env.CHANGED_FILE;
   if (!file) return [];
@@ -466,11 +328,9 @@ function readDiff() {
   try { return fs.readFileSync(file, "utf8"); } catch { return ""; }
 }
 
-// --- sensitive-content gate, layer 2 ---------------------------------------
 // Two sources feed SENSITIVE_OUT: a deterministic scan of added diff lines
 // (runs even when the model is unavailable) and the model's own judgement.
-// Every reported path is resolved against the exact staged list, so neither a
-// hallucinated path nor a diff header can unstage anything that is not staged.
+// Every reported path is resolved against the exact staged list first.
 const MAX_SENSITIVE = 50;
 
 // Only high-confidence signatures. A deterministic hit unstages a file from
@@ -504,9 +364,8 @@ function pathKey(file) {
   return process.platform === "win32" ? p.toLowerCase() : p;
 }
 
-// Resolve reported paths to the exact staged spelling. Unmatched entries are
-// counted (not echoed into last-run.json) so a separator/case mismatch is
-// visible as a diagnostic instead of looking like "nothing sensitive".
+// Unmatched entries are only counted, so a separator/case mismatch shows up
+// as a diagnostic instead of looking like "nothing sensitive".
 function matchStaged(values) {
   const staged = new Map();
   for (const file of changedFiles()) {
@@ -542,16 +401,13 @@ function matchStaged(values) {
   return { files, unmatched };
 }
 
-// Layer 2a (model): paths the model flagged as containing sensitive content.
 function collectSensitive(obj) {
   return matchStaged(obj && obj.sensitiveFiles);
 }
 
 // Split a unified diff into per-file lists of added lines. A `+++` line is a
 // header only directly after its `---` pair, and `+` lines count only inside a
-// hunk, so added content that itself begins with "+++ " is not mistaken for a
-// header. The diff is generated with core.quotePath=false, so non-ASCII paths
-// stay byte-for-byte comparable with the staged names.
+// hunk, so added content beginning with "+++ " is not mistaken for a header.
 function parseDiffAdditions(diff) {
   const files = [];
   let current = null;
@@ -583,7 +439,6 @@ function parseDiffAdditions(diff) {
   return files;
 }
 
-// Layer 2b (deterministic): scan added lines for known secret formats.
 function scanSensitiveDiff(diff) {
   const hits = [];
   for (const file of parseDiffAdditions(diff)) {
@@ -594,10 +449,9 @@ function scanSensitiveDiff(diff) {
   return matchStaged(hits).files;
 }
 
-// Model screening input: added lines only, grouped by file. A unified diff
-// spends most of its characters on context lines and headers, so this view
-// covers far more files in the same prompt budget. Paths with no added lines
-// (deletions, pure renames, binaries) are absent - the screen can still flag
+// Model screening input: added lines only, grouped by file, so the prompt
+// budget covers far more files than the raw diff. Paths with no added lines
+// (deletions, pure renames, binaries) are absent; the screen can still flag
 // them by name from FILE_LIST.
 const SCREEN_VIEW_CAP = 12000;
 
@@ -628,10 +482,7 @@ function writeSensitive(files) {
   try { fs.writeFileSync(out, files.join("\n") + "\n", "utf8"); } catch {}
 }
 
-// Merge the deterministic hits with whatever the screening call reported
-// (modelResult is null when that call was disabled, unavailable or failed),
-// record the outcome for the diagnostic record, and publish the final list.
-// screenInfo describes that call; the message call's status is separate.
+// modelResult is null when the screening call was disabled, unavailable or failed.
 function recordSensitive(modelResult, screenInfo) {
   const model = modelResult && Array.isArray(modelResult.files) ? modelResult.files : [];
   const merged = [];
@@ -655,31 +506,24 @@ function recordSensitive(modelResult, screenInfo) {
   };
   writeSensitive(capped);
   // The message call may have written its status before the screening call
-  // finished (the two run concurrently); rewrite it so the final record
-  // carries the completed screening summary.
+  // finished (they run concurrently); rewrite it with the completed summary.
   if (lastAiStatus) writeAiStatus(lastAiStatus);
   return capped;
 }
 
-// --- AI diagnostics ---------------------------------------------------------
-// AI_STATUS_OUT receives one compact JSON object describing how the commit
-// message was produced. auto-commit.sh embeds it as the "ai" field of
-// last-run.json and status.cjs prints it. Keep it free of secrets: only
-// identities, endpoints (query stripped), timings and error messages go in;
-// never API keys, tokens or the model's response text.
+// The AI status record stays free of secrets: only identities, endpoints
+// (query stripped), timings and error messages go in; never API keys, tokens
+// or the model's response text.
 let aiStatusWritten = false;
 // Last message-status object, kept so a screening result that lands after the
 // message finished can re-embed the final scanState into the same record.
 let lastAiStatus = null;
 
-// Set by main() before the model calls: deterministic scan hits and the last
-// screening outcome. writeAiStatus embeds the summary (counts only - never
-// paths or content) so "screened and found nothing" is distinguishable from
-// "never screened" in last-run.json.
+// Set by main() before the model calls. The embedded summary carries counts
+// only (never paths or content): "found nothing" is not "never screened".
 let localSensitive = [];
 let scanState = null;
 
-// Single-line, bounded, secret-scrubbed text for the diagnostic record.
 function clip(value, max) {
   const text = String(value == null ? "" : value)
     .replace(/\bsk-[A-Za-z0-9_-]{8,}/g, "sk-…")
@@ -775,8 +619,6 @@ function loadZcodeProvider(notes, opts) {
     addNote(notes, "zcode", disabled);
     return null;
   }
-  // The session's own provider config: ZCode injects its path into the hook
-  // environment, so the hook follows whatever provider the session runs on.
   const file = process.env.AUTOCOMMIT_PROVIDER_CONFIG ||
     process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ||
     path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
@@ -794,9 +636,7 @@ function loadZcodeProvider(notes, opts) {
   const usable = r => r && apiOf(r).baseUrl &&
     (process.env.AUTOCOMMIT_LLM_KEY || (r.config.access && r.config.access.apiKey));
   const isAnthropic = r => /anthropic-messages/i.test(String(apiOf(r).type || ""));
-  // providerId is user-set and unstable, so it never takes part in selection:
-  // the first usable rule in file order wins, the rule's api.type decides
-  // request style and auth, and models are tried in its modelOrder order.
+  // providerId is user-set and unstable, so it never takes part in selection.
   const rule = rules.find(usable);
   if (!rule) {
     addNote(notes, "zcode", "no rule with baseUrl and access.apiKey in " + file);
@@ -804,10 +644,6 @@ function loadZcodeProvider(notes, opts) {
   }
   const api = apiOf(rule);
   const key = process.env.AUTOCOMMIT_LLM_KEY || (rule.config.access && rule.config.access.apiKey);
-  if (!key || !api.baseUrl) {
-    addNote(notes, "zcode", "selected provider rule has no baseUrl or API key");
-    return null;
-  }
 
   const override = process.env.AUTOCOMMIT_LLM_URL;
   let url;
@@ -837,9 +673,7 @@ function loadZcodeProvider(notes, opts) {
 
 // WorkBuddy: the desktop app runs a loopback chat proxy and injects its URL, a
 // per-session bearer token and a session context header into the hook env.
-// There is no config file and no user API key, so this works out of the box.
-// The proxy only speaks SSE (non-stream requests are rejected with 11101) and
-// it accepts any model id the account can use.
+// The proxy only speaks SSE (non-stream requests are rejected with 11101).
 function loadWorkbuddyProvider(notes) {
   const url = process.env.WORKBUDDY_VLM_CHAT_URL;
   const token = process.env.WORKBUDDY_VLM_AUTH_TOKEN;
@@ -870,13 +704,10 @@ function loadWorkbuddyProvider(notes) {
   return { kind: "workbuddy", url, token, context, models };
 }
 
-// Claude Code model ids for the helper call, in preference order. A real
-// Claude Code 2.1.x hook environment (captured with a Stop probe) does not set
-// ANTHROPIC_MODEL at all: it exposes the session's model aliases through
-// ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL and ANTHROPIC_SMALL_FAST_MODEL,
-// plus the ids in CLAUDE_CODE_MODEL_CAPABILITIES ("id=cap,cap;id=..."). Try
-// the explicit pin first, then the small/fast model the harness uses for
-// background work, then the alias mappings, then the capability list.
+// Claude Code model candidates, in preference order. A real Claude Code 2.1.x
+// hook environment does not set ANTHROPIC_MODEL at all: it exposes the
+// session's model aliases through ANTHROPIC_DEFAULT_*_MODEL,
+// ANTHROPIC_SMALL_FAST_MODEL and CLAUDE_CODE_MODEL_CAPABILITIES ("id=cap,cap;id=...").
 function claudeModelCandidates(override) {
   if (override) return override.split(",").map(s => s.trim()).filter(Boolean);
   const capabilityModels = String(process.env.CLAUDE_CODE_MODEL_CAPABILITIES || "")
@@ -896,8 +727,8 @@ function claudeModelCandidates(override) {
     .filter(m => m && !seen.has(m) && seen.add(m));
 }
 
-// Windows node cannot stat Git-Bash style /c/... paths; translate them before
-// touching the filesystem (the transcript reader does the same for its path).
+// Windows node cannot stat Git-Bash style /c/... paths, which hand-written
+// payloads sometimes use; real agent payloads send native paths.
 function nativePath(file) {
   let out = String(file || "");
   if (process.platform === "win32") {
@@ -907,10 +738,7 @@ function nativePath(file) {
   return out;
 }
 
-// Where to look for the `claude` executable, in order: an explicit env
-// override, config.json claudeBin, the host-provided exec path, PATH, then the
-// usual install locations. Nothing here runs a subprocess; a missing candidate
-// is just skipped.
+// Nothing here runs a subprocess; a missing candidate is just skipped.
 function claudeCandidates(settings) {
   const win = process.platform === "win32";
   const out = [];
@@ -959,11 +787,9 @@ function findClaudeCli(settings) {
   return null;
 }
 
-// The fallback always asks the CLI for haiku: a commit message is short and
-// structured, and the alias maps to whatever small model the account offers.
-// This is deliberately not configurable. The session's ANTHROPIC_* model ids
-// are ignored too: they are often proxy-specific names a first-party endpoint
-// does not know.
+// The fallback always asks the CLI for haiku (deliberately not configurable):
+// a commit message is short and structured, and the session's ANTHROPIC_* model
+// ids are often proxy-specific names a first-party endpoint does not know.
 const CLI_MODEL = "haiku";
 
 function loadClaudeCliProvider(notes, settings) {
@@ -986,15 +812,10 @@ function loadClaudeCliProvider(notes, settings) {
   return { kind: "claude-cli", cli, models: [CLI_MODEL] };
 }
 
-// Claude Code: no provider config file and no loopback proxy. The session's
-// Anthropic endpoint arrives through the standard ANTHROPIC_* environment
-// (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY); the
-// request style is the same /v1/messages call the zcode-anthropic path uses.
-// An explicit AUTOCOMMIT_LLM_URL/_KEY override follows the config.json
-// contract instead (URL used verbatim, request style from its shape).
-// With no endpoint at all, the caller may allow the claude -p fallback, which
-// reuses the CLI's own login; a base URL without a key is a misconfiguration,
-// not a subscription login, so the CLI is not allowed to bypass it.
+// Claude Code: the session's Anthropic endpoint (ANTHROPIC_*), with the same
+// /v1/messages request as the zcode-anthropic path. With no endpoint at all the
+// caller may allow the claude -p fallback; a base URL without a key is a
+// misconfiguration, not a subscription login, so the CLI must not bypass it.
 function loadClaudeProvider(notes, opts) {
   const key = process.env.AUTOCOMMIT_LLM_KEY ||
     process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
@@ -1029,12 +850,8 @@ function loadClaudeProvider(notes, opts) {
   return { url, key, models: candidates, kind };
 }
 
-// Manual endpoint from config.json (written by scripts/config.cjs). An
-// explicit user choice, so a complete url+key+model trio outranks the
-// session-derived providers; AUTOCOMMIT_LLM_* env overrides win per key and
-// are already folded into settings.manual. Request style follows the URL
-// shape: .../v1/messages -> anthropic. A settings-only file (no endpoint) is
-// silent; a partial endpoint records one diagnostic and falls back.
+// A settings-only file (no endpoint) is silent; a partial endpoint records one
+// diagnostic and falls back.
 function loadManualProvider(notes, settings) {
   const resolved = settings || runtimeSettings();
   if (resolved.manual) {
@@ -1049,52 +866,28 @@ function loadManualProvider(notes, settings) {
   return null;
 }
 
-// Antigravity (agy) does not inject a session LLM endpoint, proxy or API key
-// into the hook environment (verified against .agents/hook-dump/last-stop.json).
-// A manual endpoint in config.json (or AUTOCOMMIT_LLM_*) still applies via
-// loadManualProvider; otherwise record the reason without falling through to
-// unrelated hosts on the same machine.
-function loadAgyProvider(notes) {
-  addNote(notes, "agy",
-    "agy hook env provides no session LLM endpoint or API key; " +
+// agy and qoder inject no session LLM endpoint or API key, so only a manual
+// endpoint (config.json / AUTOCOMMIT_LLM_*) applies; record the reason instead
+// of falling through to unrelated hosts on the same machine.
+function loadNoSessionProvider(notes, agent) {
+  addNote(notes, agent,
+    agent + " hook env provides no session LLM endpoint or API key; " +
     "configure config.json (--url/--key/--model) or AUTOCOMMIT_LLM_*");
   return null;
 }
 
-// Qoder (Desktop/CLI) likewise injects no session LLM endpoint or API key into
-// the hook environment (verified against .qoder/hook-dump/last-stop.json; the
-// SDK auth payload file is credential material the hook never reads). A manual
-// endpoint in config.json (or AUTOCOMMIT_LLM_*) still applies via
-// loadManualProvider; otherwise record the reason without falling through to
-// unrelated hosts on the same machine.
-function loadQoderProvider(notes) {
-  addNote(notes, "qoder",
-    "qoder hook env provides no session LLM endpoint or API key; " +
-    "configure config.json (--url/--key/--model) or AUTOCOMMIT_LLM_*");
-  return null;
-}
-
-// Commit-message model sources per agent — the runtime mirror of the
-// install-side registry in scripts/lib.cjs. The hook script reports CodeBuddy
-// as "codebuddy:<host>"; aliases match on the prefix before the colon. An
-// unknown agent tries the sources in UNKNOWN_SOURCE_ORDER until one is
-// actually available. Payload extraction above is deliberately field-driven
-// rather than agent-driven; only the model source dispatches on identity.
+// CodeBuddy is reported as "codebuddy:<host>"; aliases match on the prefix
+// before the colon.
 const MODEL_SOURCES = {
   zcode: loadZcodeProvider,
   workbuddy: loadWorkbuddyProvider,
   claude: loadClaudeProvider,
-  qoder: loadQoderProvider,
-  agy: loadAgyProvider
+  qoder: notes => loadNoSessionProvider(notes, "qoder"),
+  agy: notes => loadNoSessionProvider(notes, "agy")
 };
 const MODEL_SOURCE_ALIASES = { codebuddy: "workbuddy" };
 const UNKNOWN_SOURCE_ORDER = ["claude", "workbuddy", "zcode"];
 
-// Resolution order for the message model: the complete manual endpoint in
-// config.json first, then the session-derived source for the detected agent
-// (WorkBuddy's loopback proxy from the hook environment, ZCode's provider
-// config from disk, Claude Code's ANTHROPIC_* environment). AUTOCOMMIT_LLM_*
-// env overrides win over everything and are folded into settings.manual.
 function loadProvider(notes, settings) {
   settings = settings || runtimeSettings();
   const manual = loadManualProvider(notes, settings);
@@ -1107,23 +900,18 @@ function loadProvider(notes, settings) {
       { allowCli: key === "claude", settings });
     return provider ? { ...provider, source: key } : null;
   }
-  // Unknown host or manual run: use whichever source is actually available.
   for (const name of UNKNOWN_SOURCE_ORDER) {
     const provider = MODEL_SOURCES[name](notes, { settings });
     if (provider) return { ...provider, source: name };
   }
-  // Last resort for an unknown host: the local CLI, which may still be logged
-  // in even when no session provider environment is visible.
+  // Last resort: the local CLI may still be logged in even when no session
+  // provider environment is visible.
   const cli = loadClaudeCliProvider(notes, settings);
   return cli ? { ...cli, source: "claude" } : null;
 }
 
-// --- claude -p fallback -----------------------------------------------------
-// The hook never reads ~/.claude/.credentials.json or the macOS Keychain: the
-// CLI owns authentication. Bare mode is not an option here because it
-// explicitly refuses OAuth; hooks are switched off through an added settings
-// layer, and AUTOCOMMIT_IN_HOOK plus the git lock stop a nested Stop even if
-// that layer is overridden by managed settings.
+// The CLI owns authentication (the hook never reads credentials). --bare is
+// not an option because it refuses OAuth.
 function cliEnv() {
   const env = { ...process.env };
   for (const name of CLI_ENV_DROP) delete env[name];
@@ -1236,9 +1024,8 @@ function runClaudeCli(cli, input, opts) {
       finished = true;
       if (timer) clearTimeout(timer);
       if (watchdog) clearTimeout(watchdog);
-      // Release the pipes as well: a grandchild (cmd.exe -> node) killed on
-      // timeout can outlive the wrapper and otherwise keep this process alive
-      // through the inherited stdio handles.
+      // Release the pipes as well: a grandchild killed on timeout can outlive
+      // the wrapper and keep this process alive through inherited handles.
       for (const stream of [child.stdin, child.stdout, child.stderr]) {
         try { if (stream) stream.destroy(); } catch {}
       }
@@ -1357,9 +1144,7 @@ function promptFileList(limit) {
 }
 
 // Message prompt: only the agent's final reply and the staged file names. The
-// diff is deliberately absent - it exists for screening, which has its own
-// call. Keeping the two apart keeps this prompt small and lets a screening
-// failure leave the message untouched.
+// diff is deliberately absent (it exists for screening, which has its own call).
 function buildMessagePrompt(text) {
   const clipped = Array.from(text).slice(0, 12000).join("");
   const files = promptFileList(200);
@@ -1406,9 +1191,7 @@ function buildScreenPrompt() {
   };
 }
 
-// Run one `claude -p` prompt through the model/tier ladder until accept()
-// returns a value. Never writes status or sensitive output: the caller owns
-// both, so the message and screening calls stay independent.
+// Never writes status or sensitive output: the caller owns both.
 async function runCliModels(provider, promptText, opts, accept) {
   const deadline = opts.deadline;
   const attempts = [];
@@ -1465,7 +1248,6 @@ async function runCliModels(provider, promptText, opts, accept) {
             }
             const value = accept(raw);
             if (value) {
-              delete attempt.error;
               delete attempt.code;
               attempt.ms = Date.now() - attemptStart;
               pushAttempt(attempts, attempt);
@@ -1488,8 +1270,7 @@ async function runCliModels(provider, promptText, opts, accept) {
   return { value: null, model: "", attempts, budgetStopped };
 }
 
-// One HTTP call, never throwing: a failure comes back as { error } so the
-// caller can record it per attempt.
+// Never throws: a failure comes back as { error } so the caller can record it per attempt.
 async function httpCall(provider, model, prompt, opts, signal) {
   const streaming = provider.kind === "workbuddy";
   const anthropic = provider.kind === "zcode-anthropic";
@@ -1512,12 +1293,10 @@ async function httpCall(provider, model, prompt, opts, signal) {
   } else {
     headers["Authorization"] = "Bearer " + provider.key;
   }
-  // Anthropic endpoints: disable thinking explicitly. It is a no-op for the
-  // official API (thinking is opt-in there) and switches off the default-on
-  // thinking of GLM/Kimi/DeepSeek-style compatible endpoints, which otherwise
-  // burn the time budget before the JSON comes back. The OpenAI-style body has
-  // no cross-vendor equivalent (OpenAI rejects the field), so its endpoints
-  // keep their default.
+  // Anthropic endpoints: disable thinking explicitly. A no-op for the official
+  // API (opt-in there), but GLM/Kimi/DeepSeek-style endpoints think by default
+  // and burn the time budget before the JSON comes back. The OpenAI-style body
+  // has no cross-vendor equivalent, so its endpoints keep their default.
   const body = anthropic
     ? {
         model: model,
@@ -1557,9 +1336,6 @@ async function httpCall(provider, model, prompt, opts, signal) {
   }
 }
 
-// Try each model in order until accept() returns a value. Models are tried
-// sequentially, as before, but the message and screening calls run as two
-// independent instances of this loop.
 async function runHttpModels(provider, prompt, opts, accept) {
   const attempts = [];
   const tried = new Set();
@@ -1664,8 +1440,7 @@ function validate(obj, fallback) {
 }
 
 // Per-task model budget: env > config.json > transport default. Each task
-// gets the full budget; because the two tasks run concurrently, wall-clock
-// stays near one task's budget rather than their sum.
+// gets the full budget; the two tasks run concurrently, so wall-clock is ~1x.
 function modelBudget(isCli, started, maxTokens, unusable, settings) {
   const perAttemptMs = (settings && settings.aiTimeoutMs) ||
     (isCli ? CLI_ATTEMPT_DEFAULT : 8000);
@@ -1691,9 +1466,8 @@ function runPrompt(provider, prompt, opts, accept) {
   return runHttpModels(provider, prompt, opts, accept);
 }
 
-// Message task: the agent's final reply is its only substantive input. A
-// missing or unusable answer prints nothing; the shell hook then writes the
-// file-list placeholder from the index that both exclusion layers left behind.
+// A missing or unusable answer prints nothing; the shell hook then writes the
+// file-list placeholder.
 async function aiDraft(text, settings) {
   const disabled = noAiReason(settings);
   if (disabled) {
@@ -1741,10 +1515,7 @@ async function aiDraft(text, settings) {
   return null;
 }
 
-// Screening task: an independent model call with only the staged file list and
-// added lines, a recall-biased policy, and its own small output budget. It
-// records its outcome itself; a failure here leaves the message task and the
-// deterministic scan untouched.
+// A failure here leaves the message task and the deterministic scan untouched.
 async function aiScreen(settings) {
   try {
     const started = Date.now();
@@ -1808,26 +1579,24 @@ async function main() {
   // Resolve env/config once so both model tasks share the same settings and
   // budget instead of reading the file twice concurrently.
   const settings = runtimeSettings();
-  // The deterministic content screen runs before, and independently of, the
-  // model call: an unavailable, disabled or timed-out model must not turn the
-  // screening off. Its result is published even if nothing else succeeds.
+  // The deterministic screen runs independently of the model calls, so an
+  // unavailable, disabled or timed-out model cannot turn the screening off.
   localSensitive = scanSensitiveDiff(readDiff());
   recordSensitive(null, { status: "pending" });
-  // Two independent model calls: the message needs only the agent reply, the
-  // screen only the staged paths and added lines. Start the screen first so
-  // they overlap; neither can make the other fail.
+  // Start the screen first so the two calls overlap; neither can make the
+  // other fail.
   const screen = aiScreen(settings);
   const draft = await aiDraft(text, settings);
   await screen;
-  // No draft means no stdout: the shell builds the fallback subject after both
+  // No draft means no stdout: the shell builds the fallback after both
   // exclusion layers, so the message can never name a file the gate removed.
   if (draft) process.stdout.write(formatMessage(draft));
 }
 
 if (require.main === module) {
-  // Never fail the hook: any unexpected error falls back to the shell's
-  // generic subject. The failure itself still goes into the AI status record
-  // so last-run.json can explain why the message is the placeholder.
+  // Never fail the hook: any unexpected error falls back to the shell's generic
+  // subject. The failure still goes into the AI status record so last-run.json
+  // can explain the placeholder.
   main().catch(err => {
     if (!aiStatusWritten) {
       writeAiStatus({
@@ -1839,13 +1608,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  parsePayload, cleanLine, validate,
-  formatMessage, loadProvider, MODEL_SOURCES, loadManualProvider,
-  loadWorkbuddyProvider, loadClaudeProvider, loadClaudeCliProvider,
-  loadAgyProvider, claudeModelCandidates, CLI_MODEL, findClaudeCli,
-  userConfigFile, readUserConfig, runtimeSettings, noAiReason, noAiScreenReason,
-  buildMessagePrompt, buildScreenPrompt, addedLinesView, parseDiffAdditions,
-  parseCliEnvelope, runClaudeCli, lastAssistantFromTranscript, readSseText,
-  changedFiles, readDiff, collectSensitive, writeSensitive,
-  scanSensitiveDiff, matchStaged, normalizeRepoPath, MAX_SENSITIVE
+  parsePayload, loadProvider, runtimeSettings, noAiReason, noAiScreenReason,
+  collectSensitive
 };

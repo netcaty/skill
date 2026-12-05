@@ -1,10 +1,5 @@
 #!/usr/bin/env node
 // Pause the auto-commit hook without editing the agent's config.
-//
-// The Stop hook registration stays in place; a marker file in the agent asset
-// directory makes hooks/auto-commit.sh exit before any git work. Resuming is
-// `run.sh enable` (the marker is removed). Refreshing the assets with
-// `install` preserves the marker, and `uninstall` clears it.
 "use strict";
 
 const lib = require("./lib.cjs");

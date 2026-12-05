@@ -3,12 +3,6 @@
 const path = require("path");
 const lib = require("./lib.cjs");
 
-// Default: report installation state only (installed/enabled/hook/scripts/last
-// run). Two opt-in extensions keep the other concerns separate:
-//   --doctor  environment blockers — bash path, Claude disable flags, git
-//             availability/ownership, both scopes installed
-//   --update  drift between the source checkout, the staged skill directory and
-//             the copied hook assets
 function inspect(opts, scope, doctor) {
   const local = Object.assign({}, opts, { scope, config: "" });
   const project = lib.projectDir(local);
@@ -54,19 +48,14 @@ function inspect(opts, scope, doctor) {
     lastRun: lib.readLastRun(opts.agent)
   };
   if (doctor) {
-    // Claude Code merges user/project/local settings; a disable switch in any
-    // of them silently stops the hook from running.
     result.disabledBy = opts.agent === "claude" ? lib.claudeDisableFlags(project) : [];
     result.git = lib.gitCheck(project);
   }
   return result;
 }
 
-// Update check: is the staged skill directory (~/.agents/skills/...) behind
-// the source checkout, and are the agent's hook assets behind this skill
-// directory? The source defaults to --source, then AUTOCOMMIT_SOURCE_DIR,
-// then the .source.json install.sh writes; without any of those it falls back
-// to this script's own skill directory (the checkout, when run from one).
+// Without a recorded source it falls back to this script's own skill
+// directory (the checkout, when run from one).
 function updateInfo(opts) {
   const installedDir = lib.skillInstallDir();
   const source = lib.resolveSourceDir(opts.source);
@@ -83,7 +72,6 @@ function updateInfo(opts) {
   return info;
 }
 
-// "differing: a, b" / "missing in ..." summary of a compareDirs result.
 function driftSummary(cmp, dstName) {
   const parts = [];
   if (cmp.differing.length) parts.push("differing: " + cmp.differing.join(", "));
@@ -122,9 +110,6 @@ function printUpdate(update) {
   }
 }
 
-// A missing git, a repository that is not a work tree, and a repository owned
-// by another user all make the hook skip silently. Only the ownership case has
-// the safe.directory remedy; the others are expected states, not defects.
 // gitProblem() keeps this classification identical to install's warning.
 function printGit(result) {
   const git = result.git;
@@ -142,9 +127,6 @@ function printGit(result) {
   }
 }
 
-// The "ai" record written by the hook explains how the commit message was
-// produced. "unavailable" and "error" are diagnostics, not failed commits:
-// the top-level lastRun.status stays ok whenever the commit itself succeeded.
 function oneLine(value, max) {
   const text = String(value == null ? "" : value)
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
@@ -153,9 +135,6 @@ function oneLine(value, max) {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 }
 
-// The gate summary from the helper: which screen actually ran, how many paths
-// it excluded, and whether anything was dropped because a reported path did
-// not resolve against the staged list or the cap was hit.
 function printSensitive(ai) {
   const s = ai && ai.sensitive;
   if (!s || typeof s !== "object") return;
@@ -171,6 +150,8 @@ function printSensitive(ai) {
   console.log("  sensitive: " + parts.join(", "));
 }
 
+// "unavailable" and "error" are diagnostics, not failed commits: the top-level
+// lastRun.status stays ok whenever the commit itself succeeded.
 function printAi(ai) {
   if (!ai || typeof ai !== "object") return;
   const status = String(ai.status || "?");

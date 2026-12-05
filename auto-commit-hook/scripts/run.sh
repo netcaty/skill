@@ -1,31 +1,8 @@
 #!/usr/bin/env bash
-# Runner for this skill's Node scripts, which are its subcommands:
-#
-#   bash scripts/run.sh install --scope workspace
-#   bash scripts/run.sh status --all
-#   bash scripts/run.sh disable          # pause, keeping the registration
-#   bash scripts/run.sh enable           # resume after disable
-#   bash scripts/run.sh uninstall --purge
-#   bash scripts/run.sh config --show
-#   bash scripts/run.sh --print        # print the runtime, run nothing
-#
-# `<command>` maps to `scripts/<command>.cjs`; a relative path or a name ending
-# in .cjs is accepted too. The runner finds a Node runtime itself, so `node`
-# does not have to be on PATH: node on PATH, $AUTOCOMMIT_NODE, ZCode's bundled
-# runtime ($ZCODE_NODE_FALLBACK_EXEC_PATH), the agents' usual install locations
-# (Windows %LOCALAPPDATA%\Programs\{ZCode,WorkBuddy,CodeBuddy}, macOS
-# /Applications/*.app bundles), then standalone Node installs. Desktop agents
-# ship Electron, which doubles as Node when ELECTRON_RUN_AS_NODE=1 is set; the
-# variable is exported for every candidate, so a real node binary is unaffected.
-#
-# WorkBuddy 5.12 moved the real Electron main process to
-# versions\<ver>\WorkBuddy-app.exe and left a launcher at the install root. The
-# launcher prints its own activation-log on stdout, always exits 0 and drops the
-# child's stdin, so it is never used here; every candidate is probe-run instead
-# of trusted on file existence alone.
-#
-# The discovery list mirrors the JavaScript-runtime block in
-# hooks/auto-commit.sh; keep the two in sync when an agent moves its install.
+# Runner for this skill's Node scripts: `bash scripts/run.sh <command> [args]`
+# maps <command> to scripts/<command>.cjs and runs it with a discovered Node
+# runtime (see --help). The discovery list mirrors the JavaScript-runtime block
+# in hooks/auto-commit.sh; keep the two in sync when an agent moves its install.
 set -u
 
 # Git-Bash launchers may start with a Windows-only PATH; coreutils, cygpath and
@@ -99,19 +76,16 @@ if [ -n "$target" ]; then
   esac
 fi
 
-# Process hooks and agents pass Windows paths on Windows; dirname/tests want the
-# POSIX form.
+# Agents pass Windows paths on Windows; convert them to the POSIX form.
 to_posix() {
   cygpath -u "$1" 2>/dev/null || printf '%s\n' "$1"
 }
 
 runtime=""
 runtime_probe='ok:auto-commit-runtime'
-# Executable on disk is not enough: WorkBuddy 5.12's install-root launcher is a
-# real, executable PE file that prints activation-log lines, always exits 0 and
-# passes no stdin to its child. Run a one-liner through every candidate so a
-# launcher (or any other non-runtime) is rejected instead of silently swallowing
-# the subcommand's stdout and exit code.
+# Executable on disk is not enough: WorkBuddy 5.12's install-root launcher
+# prints activation-log lines, always exits 0 and passes no stdin to its child.
+# Run a one-liner through every candidate so such a non-runtime is rejected.
 probe_runtime() {
   local cand=$1 out
   if command -v timeout >/dev/null 2>&1; then
@@ -132,9 +106,8 @@ try_runtime() {
   runtime=$cand
 }
 
-# WorkBuddy 5.12+: the install-root WorkBuddy.exe is only a launcher; the real
-# Electron main process lives in versions\<ver>\WorkBuddy-app.exe. Enumerate the
-# version directories (newest first, numeric-aware) and skip the root entirely.
+# WorkBuddy's real Electron main processes (versions\<ver>\*-app.exe), newest
+# version first; the install-root WorkBuddy.exe launcher is deliberately absent.
 workbuddy_executables() {
   local root dir ver exe sorted versions
   for root in \
@@ -183,7 +156,6 @@ app_exec() {
 
 # A real Node.js first — it is the cheapest and most predictable runtime.
 try_runtime "$(command -v node 2>/dev/null || true)"
-# Explicit override for tests or unusual installs.
 [ -n "$runtime" ] || try_runtime "${AUTOCOMMIT_NODE:-}"
 
 if [ -z "$runtime" ]; then
@@ -200,8 +172,6 @@ if [ -z "$runtime" ]; then
     "/opt/homebrew/bin/node"
     "/usr/local/bin/node"
   )
-  # WorkBuddy's real Electron main processes (versions\<ver>\*-app.exe), newest
-  # version first. The install-root WorkBuddy.exe is deliberately absent.
   while IFS= read -r exe; do
     [ -n "$exe" ] && candidates+=("$exe")
   done <<EOF
@@ -232,10 +202,6 @@ fi
 if [ "$print_only" -eq 1 ]; then
   printf '%s\n' "$runtime"
   exit 0
-fi
-if [ -z "$script" ]; then
-  usage
-  exit 2
 fi
 
 ELECTRON_RUN_AS_NODE=1 exec "$runtime" "$script" "$@"

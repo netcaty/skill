@@ -1,6 +1,5 @@
-// Offline tests for Qoder host support across lib.cjs, install/status/uninstall
-// CLIs, auto-commit-msg.cjs and auto-commit.sh. Payload and env markers mirror
-// the real capture in .qoder/hook-dump/last-stop.json.
+// Offline tests for Qoder host support (lib.cjs, the CLIs, the hook and its
+// message helper); payload and env markers mirror .qoder/hook-dump/last-stop.json.
 "use strict";
 
 const { test, after } = require("node:test");
@@ -182,7 +181,6 @@ test("command-flat-claude schema installs, reports status, and uninstalls withou
   assert.match(ours.command, /auto-commit\.sh/);
   assert.strictEqual(installedJson.hooks.enabled, undefined, "qoder must not set hooks.enabled");
 
-  // Re-install is idempotent.
   const inst2 = spawnSync(process.execPath, [
     INSTALL, "--agent", "qoder", "--scope", "workspace", "--project", project, "--config", cfg, "--json"
   ], { env, encoding: "utf8" });

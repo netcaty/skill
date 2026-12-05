@@ -50,15 +50,12 @@ function main() {
   const { exists, data } = lib.readConfig(cfgPath);
   const previousEnabled = lib.previousEnabledValue(data);
   const existingHooks = lib.countAllHooks(data);
-  // Claude Code merges user/project/local settings, so a disable switch in any
-  // of them silently stops the hook.
   const disabledBy = opts.agent === "claude" ? lib.claudeDisableFlags(project) : [];
   const lastRun = lib.readLastRun(opts.agent);
   const paused = lib.readPause(opts.agent);
   const script = lib.installScript(opts.agent);
-  // ZCode takes the script as a POSIX argv entry (safe on Windows); the
-  // command-string agents (workbuddy, claude) embed the native path in a
-  // quoted forward-slash command string.
+  // ZCode takes the script as a POSIX argv entry (safe on Windows); the other
+  // agents embed the native path in a quoted forward-slash command string.
   const usesCommandString = opts.agent !== "zcode";
   const scriptArg = usesCommandString ? script : lib.toPosixPath(script);
   lib.ensureStopHook(data, bash, scriptArg, opts.timeoutMs, opts.agent);
@@ -113,17 +110,14 @@ function main() {
   if (backup) console.log("  backup : " + backup);
   if (!exists) console.log("  note   : created a new config file");
   if (paused) console.log("  paused : yes (" + lib.pauseFile(opts.agent) + ")");
-  // Only the zcode family sets hooks.enabled; command-string agents (workbuddy,
-  // claude) never touch the flag, so the warning below does not apply to them.
+  // Only the zcode family sets hooks.enabled; the command-string agents never
+  // touch the flag, so the warning below does not apply to them.
   if (!usesCommandString && previousEnabled !== true && existingHooks > 0) {
     console.log("");
     console.log("Warning: setting hooks.enabled=true also enables " + existingHooks +
       " existing configuration hook(s) in this file.");
   }
   if (!git.ok) {
-    // Only ownership has the safe.directory remedy; a non-repository is an
-    // expected skip for a user-scope hook, and any other failure is shown
-    // as git reported it.
     const problem = lib.gitProblem(git.detail);
     console.log("");
     if (problem.kind === "ownership") {

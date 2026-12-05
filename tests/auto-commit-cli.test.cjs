@@ -1,7 +1,5 @@
 // Offline tests for the claude -p fallback in auto-commit-msg.cjs. They run
-// the real helper against tests/fixtures/fake-claude.* (no network, no login)
-// and assert the provider order, argument set, environment scrub and the
-// recursion sentinel in auto-commit.sh.
+// the real helper against tests/fixtures/fake-claude.* (no network, no login).
 "use strict";
 
 const { test, after } = require("node:test");

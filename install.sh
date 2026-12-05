@@ -1,34 +1,10 @@
 #!/usr/bin/env bash
-# Skill bootstrap for the auto-commit-hook skill repository.
-#
-# Two ways to run this installer — both stage the skill directory to
-# ~/.agents/skills/auto-commit-hook/ and register NOTHING:
-#
-# 1. curl (no git needed; curl + tar, and use a raw URL — piping the
-#    github.com page feeds HTML to bash):
-#      curl -fsSL https://raw.githubusercontent.com/netcaty/skill/main/install.sh | bash
-#
-# 2. git clone (the script detects the checkout next to itself and copies the
-#    local auto-commit-hook/ folder):
-#      git clone https://github.com/netcaty/skill
-#      ./skill/install.sh
-#
-# To enable auto-commit afterwards (this script does not do it):
+# Skill bootstrap for the auto-commit-hook skill repository: stages the skill
+# directory to ~/.agents/skills/auto-commit-hook/ and registers NOTHING. Run it
+# from a checkout (local mode copies the sibling auto-commit-hook/ folder) or
+# pipe it from the raw URL (download mode); see readme.md. To enable
+# auto-commit afterwards:
 #   bash ~/.agents/skills/auto-commit-hook/scripts/run.sh install
-# (agent auto-detected from the session environment, user scope by default;
-# see auto-commit-hook/SKILL.md for --agent/--scope/--config options)
-#
-# On machines with Claude Code (~/.claude exists or `claude` is on PATH) or
-# WorkBuddy (~/.workbuddy exists or `workbuddy` is on PATH) the staged skill is
-# also exposed at ~/.claude/skills/auto-commit-hook and/or
-# ~/.workbuddy/skills/auto-commit-hook, because those hosts only scan their own
-# skills dirs (ZCode and Antigravity/agy read ~/.agents/skills directly). Set
-# AUTOCOMMIT_NO_SKILL_LINK=1 to skip that.
-#
-# Env overrides (mainly for testing):
-#   AUTOCOMMIT_INSTALL_ARCHIVE tarball URL for download mode
-#   AUTOCOMMIT_INSTALL_DIR     where the skill directory is staged
-#   AUTOCOMMIT_INSTALL_MODE    force local|download
 set -euo pipefail
 
 # Git-Bash launchers may start with a Windows-only PATH; coreutils (dirname,
@@ -68,7 +44,6 @@ log "installing skill to $SKILL_DIR ($MODE mode)"
 mkdir -p "$SKILL_DIR"
 
 if [ "$MODE" = local ]; then
-  # Run from a git clone (or any checkout): copy the sibling skill folder.
   cp -R "$script_dir/auto-commit-hook/." "$SKILL_DIR/"
 else
   command -v curl >/dev/null 2>&1 \
@@ -83,9 +58,8 @@ else
   TMP=$(mktemp -d 2>/dev/null) || fail "mktemp failed"
   # When TMPDIR is a native Windows path, GNU mktemp echoes it verbatim,
   # e.g. C:\Users\...\Temp/tmp.x. GNU tar unquotes backslash escapes in -C
-  # paths (\n, \t, \a, ...), so such a directory can fail to open ("Cannot
-  # open: No such file or directory"); normalize it to POSIX. cygpath does
-  # not exist on macOS/Linux.
+  # paths (\n, \t, ...), so such a directory can fail to open; normalize it
+  # to POSIX.
   if command -v cygpath >/dev/null 2>&1; then
     TMP=$(cygpath -u "$TMP" 2>/dev/null || printf '%s' "$TMP")
   fi
@@ -109,10 +83,8 @@ else
   rm -rf "$TMP"
 fi
 
-# Record where future updates should come from. status.cjs reads this file to
-# find the source checkout when checking the installed copies for drift.
-# cygpath -m keeps the JSON valid on Windows (forward slashes, still accepted
-# by node's path functions).
+# status.cjs reads this file to find the source checkout. cygpath -m keeps the
+# JSON valid on Windows.
 installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 if [ "$MODE" = local ]; then
   if command -v cygpath >/dev/null 2>&1; then
@@ -130,9 +102,8 @@ fi
 # --- Agent skill discoverability ---------------------------------------------
 # ZCode reads ~/.agents/skills directly, but Claude Code only scans
 # ~/.claude/skills and WorkBuddy only scans ~/.workbuddy/skills. Expose the
-# staged copy in each agent home that is present: a directory junction on
-# Windows (no admin required), a symlink on macOS/Linux, and a plain copy as the
-# last resort. Links point at the staged skill dir, so re-running this script
+# staged copy in each agent home that is present (junction, symlink or plain
+# copy). Links point at the staged skill dir, so re-running this script
 # refreshes the contents automatically.
 ensure_agent_skill_link() {
   local agent_home=$1 agent_label=$2 agent_cli=$3

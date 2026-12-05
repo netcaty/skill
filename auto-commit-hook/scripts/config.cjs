@@ -1,20 +1,5 @@
 #!/usr/bin/env node
 // Show, save, set, unset or clear the auto-commit hook's user configuration.
-//
-// Stored at ~/.agents/skills/auto-commit-hook/config.json (path override:
-// AUTOCOMMIT_CONFIG, mainly for tests). The hook reads the file and never
-// writes it; only this command writes. Priority is per key:
-// environment variable > config.json > default/session provider.
-//
-// Flat schema: the manual endpoint is url/key/model (all three required
-// together); noAi, claudeBin, aiTimeoutMs, aiTotalMs and sourceDir are runtime
-// settings. A file with only settings keeps the host's session provider.
-//
-//   node config.cjs --url <llm-url> --key <api-key> [--model <id[,id...]>]
-//   node config.cjs --set <key>=<value> [--set ...] [--unset <key> ...]
-//   node config.cjs --show [--json]
-//   node config.cjs --clear
-//   node config.cjs --help
 "use strict";
 
 const fs = require("fs");

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Offline stand-in for the `claude` CLI used by tests/auto-commit-cli.test.cjs.
-// It reads the prompt from stdin, records argv/env for assertions, and emits a
-// CLI-shaped JSON envelope. FAKE_MODE selects ok | fail | slow | garbage.
+// Offline stand-in for the `claude` CLI used by tests/auto-commit-cli.test.cjs:
+// reads the prompt from stdin, records argv/env/settings for assertions and
+// emits a CLI-shaped JSON envelope. FAKE_MODE selects the behaviour.
 "use strict";
 
 const fs = require("fs");

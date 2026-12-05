@@ -1,5 +1,5 @@
-// Offline tests for Antigravity (agy) host support across lib.cjs,
-// install/status/uninstall CLIs, auto-commit-msg.cjs and auto-commit.sh.
+// Offline tests for Antigravity (agy) host support, from lib.cjs over the
+// install/status/uninstall CLIs to the hook and its message helper.
 "use strict";
 
 const { test, after } = require("node:test");
@@ -159,7 +159,6 @@ test("named-flat schema installs, reports status, and uninstalls without touchin
   assert.match(installedJson["auto-commit"].Stop[0].command, /auto-commit\.sh/);
   assert.strictEqual(installedJson.hooks, undefined, "agy must not wrap hooks under top-level hooks");
 
-  // Re-install is idempotent.
   const inst2 = spawnSync(process.execPath, [
     INSTALL, "--agent", "agy", "--scope", "workspace", "--project", project, "--config", cfg, "--json"
   ], { env, encoding: "utf8" });
@@ -177,7 +176,6 @@ test("named-flat schema installs, reports status, and uninstalls without touchin
   assert.strictEqual(stObj.hook.type, "command");
   assert.strictEqual(stObj.hook.timeout, 30);
 
-  // Respects enabled: false on the named hook.
   installedJson["auto-commit"].enabled = false;
   fs.writeFileSync(cfg, JSON.stringify(installedJson, null, 2));
   assert.strictEqual(lib.namedHookEnabled(installedJson), false);
