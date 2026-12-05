@@ -11,13 +11,18 @@
 #
 # `<command>` maps to `scripts/<command>.cjs`; a relative path or a name ending
 # in .cjs is accepted too. The runner finds a Node runtime itself, so `node`
-# does not have to be on PATH: node on PATH, $AUTOCOMMIT_NODE, the host agent's
-# bundled runtime ($ZCODE_NODE_FALLBACK_EXEC_PATH /
-# $WORKBUDDY_NODE_FALLBACK_EXEC_PATH), the agents' usual install locations
+# does not have to be on PATH: node on PATH, $AUTOCOMMIT_NODE, ZCode's bundled
+# runtime ($ZCODE_NODE_FALLBACK_EXEC_PATH), the agents' usual install locations
 # (Windows %LOCALAPPDATA%\Programs\{ZCode,WorkBuddy,CodeBuddy}, macOS
 # /Applications/*.app bundles), then standalone Node installs. Desktop agents
 # ship Electron, which doubles as Node when ELECTRON_RUN_AS_NODE=1 is set; the
 # variable is exported for every candidate, so a real node binary is unaffected.
+#
+# WorkBuddy 5.12 moved the real Electron main process to
+# versions\<ver>\WorkBuddy-app.exe and left a launcher at the install root. The
+# launcher prints its own activation-log on stdout, always exits 0 and drops the
+# child's stdin, so it is never used here; every candidate is probe-run instead
+# of trusted on file existence alone.
 #
 # The discovery list mirrors the JavaScript-runtime block in
 # hooks/auto-commit.sh; keep the two in sync when an agent moves its install.
@@ -101,13 +106,64 @@ to_posix() {
 }
 
 runtime=""
+runtime_probe='ok:auto-commit-runtime'
+# Executable on disk is not enough: WorkBuddy 5.12's install-root launcher is a
+# real, executable PE file that prints activation-log lines, always exits 0 and
+# passes no stdin to its child. Run a one-liner through every candidate so a
+# launcher (or any other non-runtime) is rejected instead of silently swallowing
+# the subcommand's stdout and exit code.
+probe_runtime() {
+  local cand=$1 out
+  if command -v timeout >/dev/null 2>&1; then
+    out=$(ELECTRON_RUN_AS_NODE=1 timeout 10 "$cand" -e "process.stdout.write('$runtime_probe')" </dev/null 2>/dev/null)
+  else
+    out=$(ELECTRON_RUN_AS_NODE=1 "$cand" -e "process.stdout.write('$runtime_probe')" </dev/null 2>/dev/null)
+  fi
+  [ "$out" = "$runtime_probe" ]
+}
+
 try_runtime() {
   local cand
   [ -n "${1:-}" ] || return 1
   case "$1" in *.cmd|*.bat) return 1 ;; esac   # bash cannot exec these directly
   cand=$(to_posix "$1")
   [ -f "$cand" ] && [ -x "$cand" ] || return 1
+  probe_runtime "$cand" || return 1
   runtime=$cand
+}
+
+# WorkBuddy 5.12+: the install-root WorkBuddy.exe is only a launcher; the real
+# Electron main process lives in versions\<ver>\WorkBuddy-app.exe. Enumerate the
+# version directories (newest first, numeric-aware) and skip the root entirely.
+workbuddy_executables() {
+  local root dir ver exe sorted versions
+  for root in \
+    "${LOCALAPPDATA:-}/Programs/WorkBuddy" \
+    "/c/Program Files/WorkBuddy" \
+    "/c/Program Files (x86)/WorkBuddy"; do
+    [ -d "$root/versions" ] || continue
+    versions=()
+    for dir in "$root"/versions/*/; do
+      [ -d "$dir" ] || continue
+      ver=${dir%/}
+      ver=${ver##*/}
+      case "$ver" in [0-9]*) versions+=("$dir") ;; esac
+    done
+    [ ${#versions[@]} -eq 0 ] && continue
+    if [ ${#versions[@]} -gt 1 ] && printf 'x\n' | sort -rV >/dev/null 2>&1; then
+      sorted=$(printf '%s\n' "${versions[@]}" | sort -rV)
+    else
+      sorted=$(printf '%s\n' "${versions[@]}")
+    fi
+    while IFS= read -r dir; do
+      [ -n "$dir" ] || continue
+      for exe in "$dir"*-app.exe; do
+        [ -f "$exe" ] && printf '%s\n' "$exe"
+      done
+    done <<EOF
+$sorted
+EOF
+  done
 }
 
 # macOS .app bundles keep the real executable name in Info.plist
@@ -133,15 +189,10 @@ try_runtime "$(command -v node 2>/dev/null || true)"
 if [ -z "$runtime" ]; then
   candidates=(
     "${ZCODE_NODE_FALLBACK_EXEC_PATH:-}"
-    "${WORKBUDDY_NODE_FALLBACK_EXEC_PATH:-}"
     "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
-    "${WB_SHT_INSTDIR:-}/WorkBuddy.exe"
     "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
-    "${LOCALAPPDATA:-}/Programs/WorkBuddy/WorkBuddy.exe"
     "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
     "/c/Program Files/ZCode/ZCode.exe"
-    "/c/Program Files/WorkBuddy/WorkBuddy.exe"
-    "/c/Program Files (x86)/WorkBuddy/WorkBuddy.exe"
     "$HOME/scoop/shims/node.exe"
     "$HOME/scoop/apps/nodejs-lts/current/node.exe"
     "$HOME/scoop/apps/nodejs/current/node.exe"
@@ -149,6 +200,13 @@ if [ -z "$runtime" ]; then
     "/opt/homebrew/bin/node"
     "/usr/local/bin/node"
   )
+  # WorkBuddy's real Electron main processes (versions\<ver>\*-app.exe), newest
+  # version first. The install-root WorkBuddy.exe is deliberately absent.
+  while IFS= read -r exe; do
+    [ -n "$exe" ] && candidates+=("$exe")
+  done <<EOF
+$(workbuddy_executables)
+EOF
   for bundle in /Applications/ZCode.app "$HOME/Applications/ZCode.app"; do
     exe=$(app_exec "$bundle") && candidates+=("$exe")
   done
@@ -165,8 +223,9 @@ fi
 
 if [ -z "$runtime" ]; then
   printf 'run.sh: no Node runtime found.\n' >&2
-  printf 'Install Node, or point AUTOCOMMIT_NODE at the agent app executable\n' >&2
-  printf '(ZCode.exe / WorkBuddy.exe / CodeBuddy.exe — Electron runs as Node).\n' >&2
+  printf 'Install Node, or point AUTOCOMMIT_NODE at a working runtime\n' >&2
+  printf '(ZCode.exe / CodeBuddy.exe, or WorkBuddy versions/<ver>/WorkBuddy-app.exe).\n' >&2
+  printf 'WorkBuddy 5.12+"s install-root WorkBuddy.exe is a launcher, not a runtime.\n' >&2
   exit 127
 fi
 

@@ -88,7 +88,7 @@ while IFS='|' read -r name vars && [ -n "$name" ]; do
     fi
   done
 done <<'EOF'
-workbuddy|WORKBUDDY_PRODUCT_NAME WORKBUDDY_APP_PATH WORKBUDDY_IS_PACKAGED WB_SHT_INSTDIR WORKBUDDY_NODE_FALLBACK_EXEC_PATH WORKBUDDY_WINDOWS_APP_INSTALL_DIR WORKBUDDY_APP_INSTALL_DIR WORKBUDDY_PROJECT_DIR
+workbuddy|WORKBUDDY_PRODUCT_NAME WORKBUDDY_APP_NAME WORKBUDDY_APP_PATH WORKBUDDY_IS_PACKAGED
 zcode|ZCODE_PROJECT_DIR ZCODE_SESSION_ID ZCODE_NODE_FALLBACK_EXEC_PATH ZCODE_WINDOWS_APP_INSTALL_DIR
 claude|CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SSE_PORT
 qoder|QODER_PROJECT_DIR QODER_HOOK_SOURCE QODER_CLI QODER_CONFIG_DIR QODER_HOME
@@ -240,13 +240,64 @@ app_exec() {
 
 runtime=""
 runtime_checked=0
+runtime_probe='ok:auto-commit-runtime'
+# Executable on disk is not a runtime guarantee: WorkBuddy 5.12's install-root
+# WorkBuddy.exe is a launcher that prints activation-log lines on stdout, always
+# exits 0 and forwards no stdin. Probe every candidate with a one-liner so a
+# launcher is skipped instead of poisoning the commit message with its log and
+# leaving the message helper running as an orphan.
+probe_runtime() {
+  local cand=$1 out
+  if command -v timeout >/dev/null 2>&1; then
+    out=$(ELECTRON_RUN_AS_NODE=1 timeout 10 "$cand" -e "process.stdout.write('$runtime_probe')" </dev/null 2>/dev/null)
+  else
+    out=$(ELECTRON_RUN_AS_NODE=1 "$cand" -e "process.stdout.write('$runtime_probe')" </dev/null 2>/dev/null)
+  fi
+  [ "$out" = "$runtime_probe" ]
+}
+
 set_runtime() {
   local cand
   [ -n "$1" ] || return 1
   case "$1" in *.cmd|*.bat) return 1 ;; esac   # bash cannot exec these directly
   cand=$(to_posix "$1")
   [ -f "$cand" ] && [ -x "$cand" ] || return 1
+  probe_runtime "$cand" || return 1
   runtime=$cand
+}
+
+# WorkBuddy 5.12+ moved the real Electron main process to
+# versions\<ver>\WorkBuddy-app.exe; the install-root WorkBuddy.exe is a launcher,
+# so only the versioned executables are listed (newest version first).
+workbuddy_executables() {
+  local root dir ver exe sorted versions
+  for root in \
+    "${LOCALAPPDATA:-}/Programs/WorkBuddy" \
+    "/c/Program Files/WorkBuddy" \
+    "/c/Program Files (x86)/WorkBuddy"; do
+    [ -d "$root/versions" ] || continue
+    versions=()
+    for dir in "$root"/versions/*/; do
+      [ -d "$dir" ] || continue
+      ver=${dir%/}
+      ver=${ver##*/}
+      case "$ver" in [0-9]*) versions+=("$dir") ;; esac
+    done
+    [ ${#versions[@]} -eq 0 ] && continue
+    if [ ${#versions[@]} -gt 1 ] && printf 'x\n' | sort -rV >/dev/null 2>&1; then
+      sorted=$(printf '%s\n' "${versions[@]}" | sort -rV)
+    else
+      sorted=$(printf '%s\n' "${versions[@]}")
+    fi
+    while IFS= read -r dir; do
+      [ -n "$dir" ] || continue
+      for exe in "$dir"*-app.exe; do
+        [ -f "$exe" ] && printf '%s\n' "$exe"
+      done
+    done <<EOF
+$sorted
+EOF
+  done
 }
 
 resolve_runtime() {
@@ -260,19 +311,20 @@ resolve_runtime() {
     local bundled_paths zcode_paths workbuddy_paths codebuddy_paths node_paths agent_paths bundle cand cand_exec
     bundled_paths=(
       "${ZCODE_NODE_FALLBACK_EXEC_PATH:-}"
-      "${WORKBUDDY_NODE_FALLBACK_EXEC_PATH:-}"
     )
     zcode_paths=(
       "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
       "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
       "/c/Program Files/ZCode/ZCode.exe"
     )
-    workbuddy_paths=(
-      "${WB_SHT_INSTDIR:-}/WorkBuddy.exe"
-      "${LOCALAPPDATA:-}/Programs/WorkBuddy/WorkBuddy.exe"
-      "/c/Program Files/WorkBuddy/WorkBuddy.exe"
-      "/c/Program Files (x86)/WorkBuddy/WorkBuddy.exe"
-    )
+    # Non-empty even when WorkBuddy is absent: bash 3.2 (macOS) rejects
+    # "${arr[@]}" under `set -u` for a zero-element array.
+    workbuddy_paths=("")
+    while IFS= read -r wb_exe; do
+      [ -n "$wb_exe" ] && workbuddy_paths+=("$wb_exe")
+    done <<EOF
+$(workbuddy_executables)
+EOF
     codebuddy_paths=(
       "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
     )
@@ -483,8 +535,13 @@ git diff --cached --name-only -z 2>/dev/null > "$changed_file" || true
 # core.quotePath=false keeps non-ASCII paths in the +++ headers raw, so a hit
 # resolves against the exact staged name.
 git -c core.quotePath=false diff --cached --no-color --no-textconv --no-ext-diff 2>/dev/null | head -c 262144 > "$difffile" || true
+helper_ok=0
 if [ -n "$runtime" ] && [ -f "$helper" ]; then
   printf '%s' "$hook_input" | CHANGED_FILE="$changed_file" DIFF_FILE="$difffile" SENSITIVE_OUT="$sensitive_out" AI_STATUS_OUT="$ai_status" ELECTRON_RUN_AS_NODE=1 "$runtime" "$helper" > "$msgfile" 2>/dev/null
+  # The helper writes ai_status last, so a non-empty record means it ran to
+  # completion. A launcher-style runtime returns before that and leaves only its
+  # own log lines in msgfile; helper_ok keeps those out of the commit message.
+  [ -s "$ai_status" ] && helper_ok=1
 elif [ -z "$runtime" ]; then
   printf '%s\n' '{"status":"unavailable","reason":"no JavaScript runtime found (node/Electron)"}' > "$ai_status"
 else
@@ -536,7 +593,9 @@ git diff --cached --quiet 2>/dev/null && {
 }
 # No usable model draft: describe what remains in the index. Both exclusion
 # layers have run by now, so the message never names a file the gate removed.
-if [ ! -s "$msgfile" ]; then
+# helper_ok==0 means the helper never completed, so whatever landed in msgfile
+# is not a draft (a launcher runtime would put its activation-log there).
+if [ "$helper_ok" -eq 0 ] || [ ! -s "$msgfile" ]; then
   changed=$(git -c core.quotePath=false diff --cached --name-only 2>/dev/null | head -n 200)
   file_count=$(git diff --cached --name-only -z 2>/dev/null | tr -cd '\000' | wc -c | tr -d ' ')
   names=$(printf '%s\n' "$changed" | head -n 2 | sed 's#.*/##' \

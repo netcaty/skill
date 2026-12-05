@@ -70,12 +70,13 @@ const AGENT_PROFILES = {
     name: "workbuddy",
     priority: 10,
     detect(env) {
+      // WorkBuddy 5.12 no longer exports WB_SHT_INSTDIR,
+      // WORKBUDDY_NODE_FALLBACK_EXEC_PATH, WORKBUDDY_*_APP_INSTALL_DIR or
+      // WORKBUDDY_PROJECT_DIR; detection relies on the markers below. The hook
+      // still accepts WORKBUDDY_PROJECT_DIR as a legacy project-dir hint.
       return /\bworkbuddy\b/i.test(env.WORKBUDDY_PRODUCT_NAME || "") ||
         !!(env.WORKBUDDY_APP_NAME || env.WORKBUDDY_APP_PATH ||
-          env.WORKBUDDY_IS_PACKAGED || env.WB_SHT_INSTDIR ||
-          env.WORKBUDDY_NODE_FALLBACK_EXEC_PATH ||
-          env.WORKBUDDY_WINDOWS_APP_INSTALL_DIR ||
-          env.WORKBUDDY_APP_INSTALL_DIR || env.WORKBUDDY_PROJECT_DIR);
+          env.WORKBUDDY_IS_PACKAGED);
     },
     installDir(home) {
       return path.join(home, ".workbuddy", "hooks", "auto-commit");

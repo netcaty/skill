@@ -15,8 +15,10 @@ when no model is available). Excludes obvious sensitive files and always exits
 
 `<skill-dir>` is the directory containing this `SKILL.md` (default
 `~/.agents/skills/auto-commit-hook` or `$AUTOCOMMIT_INSTALL_DIR`). Requires
-`git` and `bash` (Git Bash on Windows); `run.sh` discovers Node/Electron
-automatically.
+`git` and `bash` (Git Bash on Windows); `run.sh` discovers Node or the agent's
+real Electron executable automatically. WorkBuddy 5.12+ keeps its Electron main
+process at `versions\<ver>\WorkBuddy-app.exe` — the install-root
+`WorkBuddy.exe` is only a launcher and is never used as a runtime.
 
 ## Rules
 
