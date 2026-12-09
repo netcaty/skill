@@ -1,17 +1,16 @@
 # auto-commit-hook
 
-ZCode / WorkBuddy / Claude Code / Antigravity (agy) / Qoder 的 git 自动检查点 skill：每个 agent 回合结束时自动把工作区变更提交一次 —— [Conventional Commits](https://www.conventionalcommits.org/zh-hans/v1.0.0/) 主题 + AI 生成的正文，模型不可用时退化为本地启发式；常见敏感文件（`.env`、密钥等）自动排除在提交之外；绝不阻塞回合。
+给 ZCode、WorkBuddy、Claude Code、Antigravity (agy)、Qoder 用的 git 检查点 skill。每个 agent 回合结束，它把工作区变更提交一次：Conventional Commits 主题，正文由 AI 生成；模型不可用时退回本地规则。`.env`、密钥这类敏感文件会被排除在提交外。任何情况下都不阻塞回合。
 
 ## 安装 skill
 
-三种方式效果相同：把 skill 目录装到 `~/.agents/skills/auto-commit-hook/`。**只装 skill，不注册任何 hook。** 装好后想启用每回合自动提交，在 agent 对话框输入「安装 hook」即可；启用/暂停/恢复/卸载/更新/查看状态/配置模型（config.json）等对话短语见 `auto-commit-hook/SKILL.md`。
+三种方式效果一样，都是把 skill 目录装到 `~/.agents/skills/auto-commit-hook/`。只装 skill，不注册 hook。装好之后想启用每回合自动提交，在 agent 对话框输入「安装 hook」。启用、暂停、恢复、卸载、更新、查看状态、配置模型（config.json）这些对话短语见 `auto-commit-hook/SKILL.md`。
 
 ### 方式一：curl（无需 git）
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/netcaty/skill/main/install.sh | bash
 ```
-
 
 ### 方式二：git clone
 
@@ -20,25 +19,25 @@ git clone https://github.com/netcaty/skill
 ./skill/install.sh
 ```
 
-clone 方式下脚本检测到旁边的 `auto-commit-hook/` 目录后会直接本地拷贝，不访问网络。也可以手动拷贝：把 `auto-commit-hook/` 目录整个复制到 `~/.agents/skills/` 下。
+脚本发现旁边的 `auto-commit-hook/` 目录时会直接本地拷贝，不联网。也可以手动把 `auto-commit-hook/` 整个复制到 `~/.agents/skills/`。
 
 ### 方式三：agent 对话框安装
 
-不敲命令，在 agent 的对话框直接输入 prompt，让 agent 代为安装：
+不敲命令，把下面这行发进 agent 对话框，让 agent 代为安装：
 
 ```
 直接执行 curl -fsSL https://raw.githubusercontent.com/netcaty/skill/main/install.sh | bash
 ```
 
-agent 会先请求执行该命令的权限，确认后即完成安装，效果与方式一相同。Windows 下 agent 会自动改用 Git Bash 执行。
+agent 会先请求执行权限，确认后即完成安装。Windows 下 agent 会自动改用 Git Bash 执行。
 
 ## 依赖
 
 | 步骤 | 需要什么 |
 |---|---|
-| 安装 skill | bash + curl + tar（方式一、方式三）或 git（方式二）；Windows 用 Git Bash，macOS 用自带 bash 即可 |
-| 启用 hook | `bash scripts/run.sh install`（自动发现 node 或 ZCode / CodeBuddy / WorkBuddy 真正的 Electron 主程序，Windows 与 macOS 应用路径都会探测）+ git + bash |
-| 运行 hook（每回合） | git + bash；AI 提交信息需要手动配置完整端点（`config --url --model --key-file <文件>`；key 也可来自 `AUTOCOMMIT_LLM_KEY*` 环境变量），key 放本地文件、无需在对话中提供；不读取宿主会话的 provider；未配置或失败时自动退化为文件列表式的 `chore:` 信息 |
+| 安装 skill | bash + curl + tar（方式一、方式三）或 git（方式二）。Windows 用 Git Bash，macOS 用自带 bash |
+| 启用 hook | `bash scripts/run.sh install`。它会自动找可用的 node，没有的话再找 ZCode、CodeBuddy、WorkBuddy 的 Electron 主程序，Windows 和 macOS 的安装路径都会探测；另外需要 git + bash |
+| 运行 hook（每回合） | git + bash。AI 提交信息要手动配好端点：`config --url --model --key-file <文件>`，key 也可以来自 `AUTOCOMMIT_LLM_KEY*` 环境变量。key 只放本地文件，不用在对话里给。hook 不读宿主会话的 provider。没配置或调用失败时，提交信息退回文件列表式 `chore:` |
 
 ## 目录结构
 
