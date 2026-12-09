@@ -28,6 +28,13 @@ leaves AI messages disabled; the hook then writes the `chore: update ...` file
 list. A `/v1/messages` URL uses Anthropic request style and
 `/v1/chat/completions` uses OpenAI style.
 
+Reasoning is disabled on every model call. Anthropic gets
+`thinking: {type: "disabled"}`; OpenAI-style requests get
+`reasoning_effort: "none"` plus the common `enable_thinking` / `thinking`
+switches. If an endpoint rejects those extra fields with 400/422, the helper
+retries with a narrower body (`reasoning_effort` only, then the bare body) so a
+strict API still works.
+
 Invalid values are ignored with a diagnostic and the next layer is used; they
 never block a turn. `config --set` rejects invalid explicit input instead.
 

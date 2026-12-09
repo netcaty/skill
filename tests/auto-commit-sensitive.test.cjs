@@ -221,7 +221,10 @@ function startServer() {
         requests.push({
           max_tokens: parsed && parsed.max_tokens,
           system: parsed && parsed.system,
-          user
+          user,
+          thinking: parsed && parsed.thinking,
+          reasoning_effort: parsed && parsed.reasoning_effort,
+          enable_thinking: parsed && parsed.enable_thinking
         });
         const text = user.includes("FILE_LIST")
           ? JSON.stringify({ sensitiveFiles: ["a.txt"] })
@@ -261,6 +264,8 @@ test("HTTP screening is a separate request with its own budget", async () => {
     const message = requests.find(r => r.user.includes("AGENT_FINAL_MESSAGE"));
     const screen = requests.find(r => r.user.includes("FILE_LIST"));
     assert.ok(message && screen, "both prompts must be sent");
+    assert.deepStrictEqual(message.thinking, { type: "disabled" });
+    assert.deepStrictEqual(screen.thinking, { type: "disabled" });
     assert.strictEqual(message.max_tokens, 600);
     assert.strictEqual(screen.max_tokens, 200);
     assert.ok(!message.user.includes("const token = 1;"),
@@ -277,6 +282,80 @@ test("HTTP screening is a separate request with its own budget", async () => {
     assert.strictEqual(status.sensitive.screened, "model+local");
     assert.strictEqual(status.sensitive.screen.status, "ok");
     assert.strictEqual(status.sensitive.screen.transport, "http");
+  } finally {
+    server.close();
+  }
+});
+
+// Strict OpenAI-compatible endpoint: it rejects the extra reasoning switches
+// that non-OpenAI providers accept, so the helper must retry with a narrower
+// body while still asking for reasoning_effort none.
+function startStrictOpenAiServer() {
+  return new Promise(resolve => {
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", buf => { body += buf; });
+      req.on("end", () => {
+        let parsed = null;
+        try { parsed = JSON.parse(body); } catch {}
+        requests.push(parsed);
+        if (parsed && ("enable_thinking" in parsed || "thinking" in parsed)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            error: { message: "Unrecognized request argument supplied: enable_thinking" }
+          }));
+          return;
+        }
+        const user = parsed && Array.isArray(parsed.messages)
+          ? String((parsed.messages.find(item => item.role === "user") || {}).content || "")
+          : "";
+        const text = user.includes("FILE_LIST")
+          ? JSON.stringify({ sensitiveFiles: [] })
+          : JSON.stringify({ type: "fix", subject: "修好解析边界", body: ["补充空输入处理"] });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
+      });
+    });
+    server.listen(0, "127.0.0.1", () => resolve({
+      server, requests, port: server.address().port
+    }));
+  });
+}
+
+test("OpenAI-style calls disable reasoning and retry a strict body", async () => {
+  const dir = tmp();
+  const { server, requests, port } = await startStrictOpenAiServer();
+  try {
+    const env = baseEnv({
+      AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
+      AUTOCOMMIT_LLM_URL: "http://127.0.0.1:" + port + "/v1/chat/completions",
+      AUTOCOMMIT_LLM_KEY: "test-key",
+      AUTOCOMMIT_LLM_MODEL: "test-model",
+      CHANGED_FILE: writeChanged(dir, ["a.txt"]),
+      DIFF_FILE: writeDiff(dir, "a.txt", ["const token = 1;"]),
+      SENSITIVE_OUT: path.join(dir, "sensitive.txt"),
+      AI_STATUS_OUT: path.join(dir, "ai.json")
+    });
+    delete env.AUTOCOMMIT_NO_AI;
+
+    const res = await runHelper(env,
+      JSON.stringify({ last_assistant_message: "修复了解析边界" }));
+
+    assert.strictEqual(res.code, 0, res.stderr);
+    assert.match(res.stdout, /^fix: 修好解析边界/);
+    const status = JSON.parse(fs.readFileSync(path.join(dir, "ai.json"), "utf8"));
+    assert.strictEqual(status.status, "ok");
+    assert.strictEqual(status.sensitive.screen.status, "ok");
+
+    const rejected = requests.filter(r => r && ("enable_thinking" in r || "thinking" in r));
+    const accepted = requests.filter(r => r && !("enable_thinking" in r) && !("thinking" in r));
+    assert.strictEqual(rejected.length, 2, "both tasks first try the full reasoning-off body");
+    assert.strictEqual(accepted.length, 2, "both tasks retry with a narrower body");
+    assert.ok(rejected.every(r => r.reasoning_effort === "none" &&
+      r.enable_thinking === false && r.thinking && r.thinking.type === "disabled"));
+    assert.ok(accepted.every(r => r.reasoning_effort === "none"),
+      "the retry must keep asking for no reasoning");
   } finally {
     server.close();
   }
