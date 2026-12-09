@@ -134,6 +134,69 @@ test("a partial manual endpoint is reported instead of used", () => {
   });
 });
 
+test("keyFile supplies the key without storing it in config.json", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  fs.writeFileSync(keyFile, "  file-secret  \nignored-second-line\n");
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    keyFile,
+    model: ["model-a"]
+  });
+  const notes = [];
+  withEnv({ AUTOCOMMIT_CONFIG: cfg }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.ok(provider, noteText(notes));
+    assert.strictEqual(provider.key, "file-secret");
+    assert.ok(!fs.readFileSync(cfg, "utf8").includes("file-secret"));
+  });
+});
+
+test("AUTOCOMMIT_LLM_KEY_FILE works and a literal key wins", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  fs.writeFileSync(keyFile, "file-secret\n");
+  let notes = [];
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    keyFile,
+    model: ["model-a"]
+  });
+  withEnv({ AUTOCOMMIT_CONFIG: cfg, AUTOCOMMIT_LLM_KEY: "env-secret" }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.ok(provider, noteText(notes));
+    assert.strictEqual(provider.key, "env-secret");
+  });
+
+  notes = [];
+  const cfgNoKey = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    model: ["model-a"]
+  });
+  withEnv({ AUTOCOMMIT_CONFIG: cfgNoKey, AUTOCOMMIT_LLM_KEY_FILE: keyFile }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.ok(provider, noteText(notes));
+    assert.strictEqual(provider.key, "file-secret");
+  });
+});
+
+test("an empty key file leaves the endpoint incomplete", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  fs.writeFileSync(keyFile, "  \n\n");
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    keyFile,
+    model: ["model-a"]
+  });
+  const notes = [];
+  withEnv({ AUTOCOMMIT_CONFIG: cfg }, () => {
+    assert.strictEqual(helper.loadProvider(notes, helper.runtimeSettings()), null);
+    assert.match(noteText(notes), /key file is empty/);
+    assert.match(noteText(notes), /incomplete manual endpoint/);
+  });
+});
+
 test("host session provider data is ignored", () => {
   const dir = tmp();
   const providerFile = path.join(dir, "provider_config.json");

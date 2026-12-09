@@ -85,7 +85,7 @@ test("--model alone stores a model but leaves the endpoint incomplete", () => {
   const dir = tmp();
   const save = run(dir, ["--model", "explicit/model"]);
   assert.strictEqual(save.status, 0, save.stderr);
-  assert.match(save.stdout, /incomplete manual endpoint/);
+  assert.match(save.stdout, /incomplete LLM configuration/);
   const data = readConfig(dir);
   assert.deepStrictEqual(data.model, ["explicit/model"]);
   assert.ok(!("url" in data) && !("key" in data));
@@ -117,6 +117,68 @@ test("an unconfigured model is shown as not configured", () => {
   assert.strictEqual(show.status, 0, show.stderr);
   assert.match(show.stdout, /model\s+: \(not configured\)\s+\[unset\]/);
   assert.match(show.stdout, /no manual LLM endpoint configured/);
+});
+
+test("--key-file stores a path and never prints the key", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  fs.writeFileSync(keyFile, "super-secret-key\n");
+  const save = run(dir, ["--url", "https://example.com/v1/messages",
+    "--key-file", keyFile, "--model", "test-model"]);
+  assert.strictEqual(save.status, 0, save.stderr);
+  assert.ok(!save.stdout.includes("super-secret-key"));
+  const data = readConfig(dir);
+  assert.ok(!("key" in data));
+  assert.strictEqual(data.keyFile, path.resolve(keyFile));
+
+  const show = run(dir, ["--show"]);
+  assert.strictEqual(show.status, 0, show.stderr);
+  assert.ok(!show.stdout.includes("super-secret-key"));
+  assert.match(show.stdout, /key\s+: \(from file\)/);
+  assert.match(show.stdout, /keyFile\s+: readable,/);
+
+  const json = JSON.parse(run(dir, ["--show", "--json"]).stdout);
+  assert.strictEqual(json.effective.keyFile.value, path.resolve(keyFile));
+  assert.strictEqual(json.effective.keyFile.status.ok, true);
+  assert.ok(!JSON.stringify(json).includes("super-secret-key"));
+});
+
+test("--key and --key-file conflict, and keyFile is not settable", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  fs.writeFileSync(keyFile, "k\n");
+  let res = run(dir, ["--url", "https://example.com", "--key", "k",
+    "--key-file", keyFile]);
+  assert.notStrictEqual(res.status, 0);
+  assert.match(res.stderr, /mutually exclusive/);
+
+  res = run(dir, ["--set", "keyFile=/tmp/key"]);
+  assert.notStrictEqual(res.status, 0);
+  assert.match(res.stderr, /--key-file/);
+});
+
+test("a missing or empty key file is reported", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  let res = run(dir, ["--url", "https://example.com/v1/messages",
+    "--key-file", keyFile, "--model", "test-model"]);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /key file not found/);
+
+  fs.writeFileSync(keyFile, "  \n\n");
+  res = run(dir, ["--key-file", keyFile]);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /key file empty/);
+});
+
+test("Git-Bash key paths resolve to native Windows paths", {
+  skip: WIN ? false : "windows only"
+}, () => {
+  const lib = require(LIB);
+  assert.strictEqual(lib.resolveKeyFile("/c/Users/test/llm.key"),
+    "C:\\Users\\test\\llm.key");
+  assert.strictEqual(lib.resolveKeyFile("/tmp/llm.key"),
+    path.join(os.tmpdir(), "llm.key"));
 });
 
 test("saving merges existing and unknown keys", () => {
