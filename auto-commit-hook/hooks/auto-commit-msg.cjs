@@ -11,8 +11,8 @@
 //          of how the message was produced; auto-commit.sh embeds it in
 //          last-run.json as "ai").
 // AI calls use only the manually configured endpoint in config.json /
-// AUTOCOMMIT_LLM_*: url, key and model are all required. The hook reads no
-// host session provider and runs no nested CLI. Details:
+// AUTOCOMMIT_LLM_*: url, a key (literal or key file) and model are required.
+// The hook reads no host session provider and runs no nested CLI. Details:
 // references/environment.md and references/troubleshooting.md.
 "use strict";
 
@@ -24,8 +24,8 @@ const TYPES = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor"
 
 // Shared wording keeps the "unavailable" note in last-run.json actionable.
 const NO_ENDPOINT_NOTE =
-  "no manual LLM endpoint configured (need url, key and model: " +
-  "config --url/--key/--model or AUTOCOMMIT_LLM_*)";
+  "no manual LLM endpoint configured (need url, key or key-file, and model: " +
+  "config --url/--key-file/--model or AUTOCOMMIT_LLM_*)";
 
 // User configuration — <skill-dir>/config.json, read-only here (only
 // scripts/config.cjs writes it). This script ships standalone (the agent asset
@@ -35,10 +35,44 @@ const USER_CONFIG_BASENAME = "config.json";
 const USER_CONFIG_MAX_BYTES = 64 * 1024;
 const USER_CONFIG_MS_MIN = 1000;
 const USER_CONFIG_MS_MAX = 3600000;
+// A key file is a one-line secret; anything larger is not a key.
+const KEY_FILE_MAX_BYTES = 8 * 1024;
 
 function userConfigFile() {
   if (process.env.AUTOCOMMIT_CONFIG) return path.resolve(process.env.AUTOCOMMIT_CONFIG);
   return path.join(os.homedir(), ".agents", "skills", "auto-commit-hook", USER_CONFIG_BASENAME);
+}
+
+// fs does not expand `~`, and prompt-supplied paths often use it.
+function readKeyFile(value) {
+  let file = String(value == null ? "" : value).trim();
+  if (!file) return { key: "", error: "key file path is empty" };
+  if (/^~(?=$|[\\/])/.test(file)) {
+    file = path.join(os.homedir(), file.slice(1).replace(/^[\\/]/, ""));
+  }
+  file = path.resolve(nativePath(file));
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (err) {
+    return {
+      key: "",
+      error: "key file " + (err && err.code === "ENOENT" ? "not found" : "not readable") +
+        ": " + file
+    };
+  }
+  if (!stat.isFile()) return { key: "", error: "key file is not a regular file: " + file };
+  if (stat.size > KEY_FILE_MAX_BYTES) {
+    return { key: "", error: "key file is larger than 8 KiB: " + file };
+  }
+  try {
+    const lines = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")
+      .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (!lines.length) return { key: "", error: "key file is empty: " + file };
+    return { key: lines[0], error: "" };
+  } catch {
+    return { key: "", error: "key file not readable: " + file };
+  }
 }
 
 // Never throws: a malformed or unreadable file is treated as absent (fail open).
@@ -114,9 +148,17 @@ function runtimeSettings() {
   const cfgString = key =>
     typeof data[key] === "string" && data[key].trim() ? data[key].trim() : "";
 
-  // Manual endpoint: env overrides win per key; all three keys are required.
+  // Manual endpoint: env overrides win per key; the key may be literal or a
+  // local file. A literal key always wins over a key file.
   const url = envString("AUTOCOMMIT_LLM_URL") || cfgString("url");
-  const key = envString("AUTOCOMMIT_LLM_KEY") || cfgString("key");
+  let key = envString("AUTOCOMMIT_LLM_KEY") || cfgString("key");
+  const keyFile = envString("AUTOCOMMIT_LLM_KEY_FILE") || cfgString("keyFile");
+  if (key && keyFile) problems.push("both key and keyFile are set; key wins");
+  if (!key && keyFile) {
+    const loaded = readKeyFile(keyFile);
+    if (loaded.key) key = loaded.key;
+    else problems.push(loaded.error);
+  }
   let models = [];
   const envModel = envString("AUTOCOMMIT_LLM_MODEL");
   if (envModel) {
@@ -129,7 +171,8 @@ function runtimeSettings() {
     ? { url, key, models, kind: /\/messages(\/?)$/i.test(url) ? "anthropic" : undefined }
     : null;
   const manualIncomplete = !manual &&
-    !!(data.url !== undefined || data.key !== undefined || data.model !== undefined);
+    !!(data.url !== undefined || data.key !== undefined ||
+      data.keyFile !== undefined || data.model !== undefined);
 
   const cfgBool = (key, envName) => {
     const envValue = normalizeEnvBoolean(envName);
@@ -593,26 +636,32 @@ function pushAttempt(attempts, attempt) {
 }
 
 // Windows node cannot stat Git-Bash style /c/... paths, which hand-written
-// payloads sometimes use; real agent payloads send native paths.
+// payloads and prompt-supplied key paths sometimes use; real agent payloads
+// send native paths.
 function nativePath(file) {
   let out = String(file || "");
   if (process.platform === "win32") {
     const m = /^\/([a-z])\/(.*)$/i.exec(out);
+    const cyg = /^\/cygdrive\/([a-z])\/(.*)$/i.exec(out);
     if (m) out = m[1].toUpperCase() + ":/" + m[2];
+    else if (cyg) out = cyg[1].toUpperCase() + ":/" + cyg[2];
+    else if (out === "/tmp" || out.startsWith("/tmp/")) {
+      out = path.join(os.tmpdir(), out.slice(5).replace(/^[\\/]/, ""));
+    }
   }
   return out;
 }
 
 // The only model transport: a manually configured endpoint. A settings-only or
-// partial config records one diagnostic; without a complete url+key+model trio
-// no request is made.
+// partial config records one diagnostic; without url + key (or key-file) +
+// model no request is made.
 function loadManualProvider(notes, settings) {
   const resolved = settings || runtimeSettings();
   if (resolved.manual) return { ...resolved.manual, source: "manual" };
   for (const problem of resolved.problems) addNote(notes, "manual", problem);
   if (resolved.manualIncomplete) {
     addNote(notes, "manual",
-      "config.json has an incomplete manual endpoint (need url, key and model): " +
+      "config.json has an incomplete manual endpoint (need url, key or key-file, and model): " +
       resolved.file);
   } else {
     addNote(notes, "manual", NO_ENDPOINT_NOTE);

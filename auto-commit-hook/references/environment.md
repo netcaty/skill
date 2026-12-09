@@ -6,14 +6,16 @@ The user config file is `<skill-dir>/config.json` (default
 reads it and never writes it.
 
 Priority is per key: **environment variable > config.json > default**. The LLM
-endpoint is manual only: no url, key or model is taken from the host session.
+endpoint is manual only: no url, key or model is taken from the host session. A
+literal `key` wins over `keyFile` when both are set.
 
 ## Config-able settings
 
 | config key | environment variable | default | effect |
 |---|---|---|---|
-| `url` | `AUTOCOMMIT_LLM_URL` | none (required) | manual endpoint URL; needs `key` + `model` |
-| `key` | `AUTOCOMMIT_LLM_KEY` | none (required) | manual endpoint key; masked by `config --show` |
+| `url` | `AUTOCOMMIT_LLM_URL` | none (required) | manual endpoint URL; needs `key`/`keyFile` + `model` |
+| `key` | `AUTOCOMMIT_LLM_KEY` | none | literal key; local use only — agents must use `keyFile` |
+| `keyFile` | `AUTOCOMMIT_LLM_KEY_FILE` | none (required unless `key`) | file holding the key; the path is stored, contents are never logged or printed |
 | `model` | `AUTOCOMMIT_LLM_MODEL` | none (required) | model id list; env comma list, file array or comma string, tried in order |
 | `noAi` | `AUTOCOMMIT_NO_AI` | `false` | skip both model calls; `1/true/yes/on` disable, `0/false/no/off` explicitly enable and override the file |
 | `noAiScreen` | `AUTOCOMMIT_NO_AI_SCREEN` | `false` | skip only the model sensitive-content screen; commit messages stay model-generated and the deterministic scan still runs |
@@ -21,12 +23,16 @@ endpoint is manual only: no url, key or model is taken from the host session.
 | `aiTotalMs` | `AUTOCOMMIT_AI_TOTAL_MS` | 13000 | budget per model task (1000–3600000 ms) |
 | `sourceDir` | `AUTOCOMMIT_SOURCE_DIR` | `.source.json` record | source checkout for `status --update` |
 
-`config.json` is the only provider declaration: a complete `url` + `key` +
-`model` trio is required before any model request is made. A file with only
-runtime settings (for example `{ "noAi": true }` or `{ "aiTimeoutMs": 12000 }`)
-leaves AI messages disabled; the hook then writes the `chore: update ...` file
-list. A `/v1/messages` URL uses Anthropic request style and
-`/v1/chat/completions` uses OpenAI style.
+`config.json` is the only provider declaration: a complete `url` + (`key` or
+`keyFile`) + `model` endpoint is required before any model request is made. The
+key file is read on each call: its first non-empty line (max 8 KiB) is the key.
+`config --show` prints the path plus a readable/empty status, never the contents.
+A literal `key` wins if both are set. Keep the file private (`chmod 600` on
+unix; Windows ignores the mode, but the file lives under the user profile).
+A file with only runtime settings (for example `{ "noAi": true }` or
+`{ "aiTimeoutMs": 12000 }`) leaves AI messages disabled; the hook then writes
+the `chore: update ...` file list. A `/v1/messages` URL uses Anthropic request
+style and `/v1/chat/completions` uses OpenAI style.
 
 Reasoning is disabled on every model call. Anthropic gets
 `thinking: {type: "disabled"}`; OpenAI-style requests get

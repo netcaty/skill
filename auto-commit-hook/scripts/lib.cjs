@@ -905,12 +905,14 @@ const USER_CONFIG_NAME = "config.json";
 const USER_CONFIG_MAX_BYTES = 64 * 1024;
 const USER_CONFIG_MS_MIN = 1000;
 const USER_CONFIG_MS_MAX = 3600000;
+// A key file is a one-line secret; anything larger is not a key.
+const KEY_FILE_MAX_BYTES = 8 * 1024;
 const USER_CONFIG_SETTABLE_KEYS = [
   "noAi", "noAiScreen", "aiTimeoutMs", "aiTotalMs", "sourceDir"
 ];
 const USER_CONFIG_MS_KEYS = ["aiTimeoutMs", "aiTotalMs"];
 const USER_CONFIG_KNOWN_KEYS = [
-  "url", "key", "model", "noAi", "noAiScreen", "aiTimeoutMs",
+  "url", "key", "keyFile", "model", "noAi", "noAiScreen", "aiTimeoutMs",
   "aiTotalMs", "sourceDir", "savedAt"
 ];
 
@@ -965,6 +967,61 @@ function normalizeModels(value) {
   return list.map(item => String(item).trim()).filter(Boolean);
 }
 
+// fs does not expand `~`, and prompt-supplied paths often use it.
+function expandHome(value) {
+  const raw = String(value == null ? "" : value).trim();
+  if (!raw) return "";
+  if (/^~(?=$|[\\/])/.test(raw)) {
+    return path.join(os.homedir(), raw.slice(1).replace(/^[\\/]/, ""));
+  }
+  return raw;
+}
+
+function resolveKeyFile(value) {
+  const expanded = expandHome(value);
+  if (!expanded) return "";
+  let file = expanded;
+  if (process.platform === "win32") {
+    const drive = /^\/([a-z])\/(.*)$/i.exec(file);
+    const cyg = /^\/cygdrive\/([a-z])\/(.*)$/i.exec(file);
+    if (drive) file = drive[1].toUpperCase() + ":/" + drive[2];
+    else if (cyg) file = cyg[1].toUpperCase() + ":/" + cyg[2];
+    else if (file === "/tmp" || file.startsWith("/tmp/")) {
+      file = path.join(os.tmpdir(), file.slice(5).replace(/^[\\/]/, ""));
+    }
+  }
+  return path.resolve(file);
+}
+
+// Never returns the key itself: callers only learn whether the file can supply
+// one. Parsing matches hooks/auto-commit-msg.cjs (first non-empty line, 8 KiB).
+function keyFileStatus(value) {
+  const file = resolveKeyFile(value);
+  if (!file) return { ok: false, reason: "path is empty", file: "" };
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err && err.code === "ENOENT" ? "not found" : "not readable",
+      file
+    };
+  }
+  if (!stat.isFile()) return { ok: false, reason: "not a regular file", file };
+  if (stat.size > KEY_FILE_MAX_BYTES) {
+    return { ok: false, reason: "larger than 8 KiB", file };
+  }
+  try {
+    const lines = fs.readFileSync(file, "utf8")
+      .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (!lines.length) return { ok: false, reason: "empty", file };
+    return { ok: true, bytes: lines[0].length, file };
+  } catch {
+    return { ok: false, reason: "not readable", file };
+  }
+}
+
 // Env tri-state for AUTOCOMMIT_NO_AI: true/false are decisive, anything else
 // (including unset) falls through to config.json.
 function normalizeEnvBoolean(name) {
@@ -1011,8 +1068,8 @@ function validateConfigValue(key, raw) {
     if (!value) throw new Error(key + " must not be empty");
     return path.resolve(value);
   }
-  if (key === "url" || key === "key" || key === "model") {
-    throw new Error("use --url/--key/--model for " + key +
+  if (key === "url" || key === "key" || key === "model" || key === "keyFile") {
+    throw new Error("use --url/--key/--key-file/--model for " + key +
       "; secrets are never set through --set");
   }
   throw new Error("Unknown config key: " + key +
@@ -1057,6 +1114,15 @@ function effectiveConfig() {
 
   const url = pickString("AUTOCOMMIT_LLM_URL", "url");
   const key = pickString("AUTOCOMMIT_LLM_KEY", "key");
+  const keyFile = pickString("AUTOCOMMIT_LLM_KEY_FILE", "keyFile");
+  if (keyFile.value) keyFile.value = resolveKeyFile(keyFile.value);
+  const keyFileState = keyFile.value ? keyFileStatus(keyFile.value) : null;
+  if (key.value && keyFile.value) {
+    warnings.push("both key and keyFile are set; key wins");
+  }
+  if (keyFileState && !keyFileState.ok) {
+    warnings.push("key file " + keyFileState.reason + ": " + keyFileState.file);
+  }
   let model = { value: [], source: "" };
   if (process.env.AUTOCOMMIT_LLM_MODEL && process.env.AUTOCOMMIT_LLM_MODEL.trim()) {
     model = { value: normalizeModels(process.env.AUTOCOMMIT_LLM_MODEL), source: "env" };
@@ -1065,13 +1131,15 @@ function effectiveConfig() {
     if (models.length) model = { value: models, source: "config" };
     else warnings.push("config.json model is empty or malformed");
   }
-  const manual = !!(url.value && key.value && model.value.length);
+  const hasKey = !!(key.value || (keyFileState && keyFileState.ok));
+  const manual = !!(url.value && hasKey && model.value.length);
   if (!manual) {
     if (!url.source) url.source = "unset";
     if (!key.source) key.source = "unset";
+    if (!keyFile.source) keyFile.source = "unset";
     if (!model.source) model.source = "unset";
-    warnings.push(url.value || key.value || model.value.length
-      ? "manual endpoint is incomplete (need url, key and model); " +
+    warnings.push(url.value || key.value || keyFile.value || model.value.length
+      ? "manual endpoint is incomplete (need url, key or key-file, and model); " +
         "AI commit messages stay disabled"
       : "no manual LLM endpoint configured; " +
         "AI commit messages will use the file-list fallback");
@@ -1114,7 +1182,8 @@ function effectiveConfig() {
     data,
     manual,
     effective: {
-      url, key, model, noAi, noAiScreen, aiTimeoutMs, aiTotalMs,
+      url, key, keyFile: { ...keyFile, status: keyFileState },
+      model, noAi, noAiScreen, aiTimeoutMs, aiTotalMs,
       sourceDir
     },
     warnings
@@ -1210,6 +1279,7 @@ module.exports = {
   SKILL_ROOT, ASSET_DIR, ASSET_FILES, FALLBACK_AGENT,
   skillInstallDir, userConfigFile, readUserConfig, maskSecret, normalizeModels,
   validateConfigValue, writeUserConfig, effectiveConfig, USER_CONFIG_KNOWN_KEYS,
+  resolveKeyFile, keyFileStatus, KEY_FILE_MAX_BYTES,
   compareDirs, resolveSourceDir,
   parseArgs, detectAgent, projectDir,
   installDir, installScript, installHelper, stateFile,

@@ -7,7 +7,7 @@ const lib = require("./lib.cjs");
 
 function parseArgs(argv) {
   const opts = {
-    url: "", key: "", model: "", sets: [], unsets: [],
+    url: "", key: "", keyFile: "", model: "", sets: [], unsets: [],
     show: false, clear: false, json: false, help: false
   };
   for (let i = 0; i < argv.length; i++) {
@@ -19,6 +19,7 @@ function parseArgs(argv) {
     switch (arg) {
       case "--url": opts.url = take(); break;
       case "--key": opts.key = take(); break;
+      case "--key-file": opts.keyFile = take(); break;
       case "--model": opts.model = take(); break;
       case "--set": opts.sets.push(take()); break;
       case "--unset": opts.unsets.push(take().trim()); break;
@@ -29,19 +30,19 @@ function parseArgs(argv) {
       default: throw new Error("Unknown option: " + arg);
     }
   }
-  const writes = opts.url || opts.key || opts.model || opts.sets.length ||
-    opts.unsets.length;
+  const writes = opts.url || opts.key || opts.keyFile || opts.model ||
+    opts.sets.length || opts.unsets.length;
   if (opts.clear && (writes || opts.show)) {
     throw new Error("--clear cannot be combined with other options");
   }
   if (opts.show && writes) {
     throw new Error("--show cannot be combined with write options");
   }
-  if ((opts.url || opts.key) && (!opts.url || !opts.key)) {
-    throw new Error("--url and --key are required together");
+  if (opts.key && opts.keyFile) {
+    throw new Error("--key and --key-file are mutually exclusive");
   }
   if (!opts.clear && !opts.show && !opts.help && !writes) {
-    throw new Error("nothing to do (use --model/--url/--set/--unset, --show or --clear)");
+    throw new Error("nothing to do (use --url/--key-file/--model/--set/--unset, --show or --clear)");
   }
   return opts;
 }
@@ -83,20 +84,38 @@ function save(opts) {
   }
   checkUnsets(opts.unsets);
 
-  if (opts.url || opts.key || opts.model) {
-    if (opts.url || opts.key) {
+  if (opts.url || opts.key || opts.keyFile || opts.model) {
+    if (opts.url) {
       const url = String(opts.url).trim();
-      const key = String(opts.key).trim();
-      if (!url || !key) throw new Error("--url and --key must not be empty");
+      if (!url) throw new Error("--url must not be empty");
       data.url = url;
+    }
+    if (opts.key) {
+      const key = String(opts.key).trim();
+      if (!key) throw new Error("--key must not be empty");
       data.key = key;
+      delete data.keyFile;
+    }
+    if (opts.keyFile) {
+      const keyFile = lib.resolveKeyFile(opts.keyFile);
+      if (!keyFile) throw new Error("--key-file must not be empty");
+      data.keyFile = keyFile;
+      delete data.key;
     }
     const models = lib.normalizeModels(opts.model);
     if (models.length) data.model = models;
     else if (opts.model) throw new Error("--model must not be empty");
     else if (data.model === undefined) {
       warnings.push("no --model given; AI commit messages stay disabled until a model is configured");
-    }  }
+    }
+    if (data.keyFile) {
+      const status = lib.keyFileStatus(data.keyFile);
+      if (!status.ok) {
+        warnings.push("key file " + status.reason + ": " + data.keyFile +
+          " (create it and write the key there, not in chat)");
+      }
+    }
+  }
 
   for (const item of assignments) {
     data[item.key] = lib.validateConfigValue(item.key, item.value);
@@ -107,10 +126,13 @@ function save(opts) {
   }
   data.savedAt = new Date().toISOString();
 
-  const partial = (data.url || data.key || data.model) &&
-    !(data.url && data.key && lib.normalizeModels(data.model).length);
+  const envKey = process.env.AUTOCOMMIT_LLM_KEY ||
+    process.env.AUTOCOMMIT_LLM_KEY_FILE;
+  const hasKey = !!(data.key || data.keyFile || envKey);
+  const partial = (data.url || data.key || data.keyFile || data.model) &&
+    !(data.url && hasKey && lib.normalizeModels(data.model).length);
   if (partial) {
-    warnings.push("incomplete manual endpoint (need url, key and model); " +
+    warnings.push("incomplete LLM configuration (need url, key or key-file, and model); " +
       "AI commit messages stay disabled");
   }
 
@@ -144,7 +166,24 @@ function show(opts) {
     line(key, value === "" ? "(none)" : value, item.source);
   };
   endpointLine("url");
-  endpointLine("key", lib.maskSecret(info.effective.key.value));
+  const keyItem = info.effective.key;
+  const keyFileItem = info.effective.keyFile;
+  if (keyItem.value) {
+    line("key", lib.maskSecret(keyItem.value), keyItem.source);
+  } else if (keyFileItem.value) {
+    const shownFile = keyFileItem.status && keyFileItem.status.file
+      ? keyFileItem.status.file
+      : keyFileItem.value;
+    line("key", "(from file) " + shownFile, keyFileItem.source);
+    if (keyFileItem.status) {
+      line("keyFile", keyFileItem.status.ok
+        ? "readable, " + keyFileItem.status.bytes + " byte(s)"
+        : keyFileItem.status.reason,
+      keyFileItem.status.ok ? "ok" : "warning");
+    }
+  } else {
+    line("key", "(none)", keyItem.source || "unset");
+  }
   const modelItem = info.effective.model;
   line("model",
     modelItem.value.length ? modelItem.value.join(", ") : "(not configured)",
@@ -171,10 +210,12 @@ function main() {
       "Manage ~/.agents/skills/auto-commit-hook/config.json. The hook only reads",
       "this file; environment variables outrank it per key.",
       "",
-      "Manual LLM endpoint (all three required):",
+      "Manual LLM endpoint (url + key or key-file + model):",
       "  --url <llm-url>        full endpoint URL, anthropic (/v1/messages) or",
       "                         openai (/v1/chat/completions) style",
-      "  --key <api-key>        API key (stored in config.json, chmod 600 on unix)",
+      "  --key-file <path>      file holding the API key (preferred; the key never",
+      "                         enters chat or config.json); ~ is expanded",
+      "  --key <api-key>        literal key for local use only; agents must not use it",
       "  --model <id[,id...]>   model id(s), tried in order",
       "",
       "Runtime settings (file only; never pass a key through --set):",

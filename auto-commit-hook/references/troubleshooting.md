@@ -85,10 +85,13 @@ git -C /path/to/repo log -1
 - **Generic or subject-only message**: no model produced a usable draft, so the
   message is the deterministic file list (`chore: update a.txt, b.txt and N
   more files`), or the helper did not run. The commonest cause is no complete
-  manual endpoint: `config --show` must show a real `url`, `key` and `model`
+  manual endpoint: `config --show` must show a real `url`, a key
+  (`(from file) ...` with `keyFile : readable`, or a masked literal) and `model`
   (not `(none)` / `(not configured)`); set them with
-  `config --url <url> --key <key> --model <models>` or `AUTOCOMMIT_LLM_*`. The
-  hook never uses a host session provider.
+  `config --url <url> --key-file <path> --model <models>` or `AUTOCOMMIT_LLM_*`.
+  The hook never uses a host session provider. A `keyFile` warning means the
+  file is missing, empty, unreadable or larger than 8 KiB; fix the file, not
+  `config.json`.
   `status` prints an `ai:` line: `disabled` for the message means
   `AUTOCOMMIT_NO_AI=1` / `noAi` (both model calls off); a `disabled` screen
   alone can also come from `AUTOCOMMIT_NO_AI_SCREEN` / `noAiScreen`.
@@ -102,7 +105,7 @@ git -C /path/to/repo log -1
 - **Config parse error**: the installer refuses to edit invalid JSON. Fix the file or
   pass `--config <file>`. For the runtime file, `config --show` reports an
   unreadable `config.json`; fix or rewrite it with `config --clear` followed by
-  `config --url/--key/--model`.
+  `config --url/--key-file/--model`.
 - **WorkBuddy / other agents**: pass `--agent workbuddy` (config format verified
   against a real `.workbuddy/settings.json`). For other agents, the hook scripts
   are agent-agnostic — pass `--config <path>` if the target uses ZCode's
@@ -110,8 +113,8 @@ git -C /path/to/repo log -1
 - **Claude Code**: pass `--agent claude` (workspace scope writes
   `.claude/settings.local.json`; user scope writes `~/.claude/settings.json`).
   AI messages use the same manual endpoint as every other host
-  (`url` + `key` + `model` in `config.json`, with `AUTOCOMMIT_LLM_*` env
-  overrides); the session's `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` /
+  (`url` + key (literal or key file) + `model` in `config.json`, with
+  `AUTOCOMMIT_LLM_*` env overrides); the session's `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` /
   `ANTHROPIC_API_KEY` and model aliases are not read, and the local `claude`
   CLI is not invoked. The `ai:` line shows `transport: http` plus the URL. If an
   `ai:` attempt reports a timeout, raise `AUTOCOMMIT_AI_TOTAL_MS` (keep it below
@@ -127,7 +130,7 @@ git -C /path/to/repo log -1
   the `Stop` hook extracts the final `PLANNER_RESPONSE` text from
   `transcriptPath` and returns `{"decision":"allow"}` on stdout. AI commit
   messages require the manual endpoint in `config.json`
-  (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`; without one, commits
+  (`--url`/`--key-file`/`--model`) or `AUTOCOMMIT_LLM_*`; without one, commits
   succeed with the `chore: update ...` file-list fallback.
 - **Qoder**: pass `--agent qoder` (workspace scope writes
   `.qoder/settings.local.json`; user scope writes `~/.qoder/settings.json`).
@@ -135,7 +138,7 @@ git -C /path/to/repo log -1
   files, so the installer checks every merged copy for an existing install.
   The hook environment carries `QODER_PROJECT_DIR` and points `SHELL` at the
   bundled Git Bash. AI commit messages require the manual endpoint in
-  `config.json` (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`. Without one,
+  `config.json` (`--url`/`--key-file`/`--model`) or `AUTOCOMMIT_LLM_*`. Without one,
   commits succeed with the `chore: update ...` file-list fallback.
 - **Mixed agents**: the hook scripts detect their host at runtime (env-var
   prefixes), so the same install works under any supported host; `--agent` only

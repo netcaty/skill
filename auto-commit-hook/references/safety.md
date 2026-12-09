@@ -46,9 +46,11 @@ The full behaviour list behind the short summary in `SKILL.md`.
   to every agent that reports either field; hosts that omit them are
   unaffected.
 - The message helper only talks to the manually configured LLM endpoint
-  (`url` + `key` + `model` in `config.json` / `AUTOCOMMIT_LLM_*`). It reads no
-  host credentials, provider config files or CLI login, and it runs no
-  subprocess.
+  (`url` + a key (literal or key file) + `model` in `config.json` /
+  `AUTOCOMMIT_LLM_*`). It reads the key from `key`/`AUTOCOMMIT_LLM_KEY` or the
+  `keyFile` path, never logs or prints it, reads no host credentials, provider
+  config files or CLI login, and runs no subprocess. The agent must never read
+  the key file's contents.
 - Workspace config lives under `.zcode/` (ZCode), `.qoder/settings.local.json`
   (Qoder) or `.agents/hooks.json` (Antigravity). If that config file is not
   ignored, the auto-commit hook will commit it itself.

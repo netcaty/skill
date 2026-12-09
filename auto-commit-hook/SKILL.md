@@ -63,30 +63,69 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
 
 ## Hook config
 
-AI commit messages need a manual LLM endpoint: `url`, `key` and `model` must all
-be configured in `config.json` (or via `AUTOCOMMIT_LLM_*`). The hook reads no
-host session provider and does not reuse the local `claude` CLI login; without a
+AI commit messages need a manual LLM endpoint: `url`, a key, and `model`, all
+configured in `config.json` (or via `AUTOCOMMIT_LLM_*`). The hook reads no host
+session provider and does not reuse the local `claude` CLI login; without a
 complete endpoint it writes the deterministic `chore: update ...` file list.
 `<skill-dir>/config.json` stores these settings — see
 [environment](references/environment.md) for keys and priority.
 
 **Never ask or allow the user to hand-edit `config.json`**; `run.sh config` is
-its sole writer.
+its sole writer. The key file is the exception: the user writes it directly and
+the agent never reads or prints its contents.
+
+### Prompt-driven setup without exposing the key
+
+The user can configure the endpoint from chat; the key is written to a local
+file once, outside chat, and never enters the conversation or `config.json`.
+
+1. Ask for the endpoint URL and model id only. **Never ask for the key.**
+2. Create the key file (default `<skill-dir>/llm.key`) empty and private:
+
+   ```bash
+   key="<skill-dir>/llm.key"
+   [ -e "$key" ] || { umask 077; : > "$key"; }
+   chmod 600 "$key" 2>/dev/null || true
+   ```
+
+   Never truncate an existing key file: it may already hold the key.
+
+3. Tell the user to write the key into that file with their own editor or
+   terminal — not in chat — and to say when it is saved. Do not run `cat`,
+   `head`, `tail`, `grep`, or any other command that prints the file.
+4. Save the endpoint by reference and verify:
+
+   ```bash
+   bash <skill-dir>/scripts/run.sh config --url <url> --model <model> --key-file "<skill-dir>/llm.key"
+   bash <skill-dir>/scripts/run.sh config --show
+   ```
+
+   `--show` must print `key : (from file) <path>` and
+   `keyFile : readable, ...`; it never prints the key.
+5. The hook rereads the file on every Stop; no reinstall or restart is needed.
+
+If the user pastes a key in chat, do not repeat or store it. Tell them to rotate
+it and put the new key in the file. Never run `config --key <secret>`; `--key`
+exists only for a human working locally.
+
+For CI or a pre-set environment, `AUTOCOMMIT_LLM_KEY_FILE` (path) or
+`AUTOCOMMIT_LLM_KEY` can come from the host environment; then only `--url` and
+`--model` need to be saved.
 
 ```bash
 bash <skill-dir>/scripts/run.sh config --show
+bash <skill-dir>/scripts/run.sh config --url <url> --model <models> --key-file <path>
 bash <skill-dir>/scripts/run.sh config --set <key>=<value>
 bash <skill-dir>/scripts/run.sh config --unset <key>
 bash <skill-dir>/scripts/run.sh config --clear
 ```
 
-- Run `--show`, `--set` (`noAi`, `noAiScreen`, `aiTimeoutMs`, `aiTotalMs`,
-  `sourceDir`), `--unset`, and `--clear` yourself.
+- Run `--show`, `--url`, `--model`, `--key-file`, `--set` (`noAi`,
+  `noAiScreen`, `aiTimeoutMs`, `aiTotalMs`, `sourceDir`), `--unset`, and
+  `--clear` yourself; these carry no secret. Never run `--key`.
 - **Secret hygiene**: never ask for, accept, print, reconstruct, or pass an API
-  key in chat or in commands you run. If the user needs AI messages, tell them
-  to set the `AUTOCOMMIT_LLM_*` env vars or run
-  `bash <skill-dir>/scripts/run.sh config --url <url> --key <key> --model <models>`
-  outside chat. A complete manual endpoint is the only LLM source; env vars win
+  key in chat or in commands you run. The key file path is not secret; its
+  contents are. A complete manual endpoint is the only LLM source; env vars win
   per key.
 
 ## Reporting & safety
