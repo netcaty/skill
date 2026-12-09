@@ -682,6 +682,29 @@ function buildScreenPrompt() {
   };
 }
 
+// Reasoning is disabled on every model call. Anthropic takes `thinking`;
+// OpenAI-compatible providers disagree on the switch (`reasoning_effort`,
+// `enable_thinking`, `thinking`), so the strongest set is tried first and a
+// 400/422 that names one of them is retried with a narrower body.
+function requestBodies(anthropic, base) {
+  if (anthropic) {
+    return [
+      { ...base, thinking: { type: "disabled" } },
+      base
+    ];
+  }
+  return [
+    { ...base, reasoning_effort: "none", enable_thinking: false, thinking: { type: "disabled" } },
+    { ...base, reasoning_effort: "none" },
+    base
+  ];
+}
+
+function reasoningFieldRejected(status, detail) {
+  return (status === 400 || status === 422) &&
+    /reasoning|thinking|unknown|unsupported|unrecognized|unexpected|additional/i.test(detail);
+}
+
 // Never throws: a failure comes back as { error } so the caller can record it per attempt.
 async function httpCall(provider, model, prompt, opts, signal) {
   const anthropic = provider.kind === "anthropic";
@@ -701,14 +724,12 @@ async function httpCall(provider, model, prompt, opts, signal) {
   }
   // Anthropic endpoints: disable thinking explicitly. A no-op for the official
   // API (opt-in there), but GLM/Kimi/DeepSeek-style endpoints think by default
-  // and burn the time budget before the JSON comes back. The OpenAI-style body
-  // has no cross-vendor equivalent, so its endpoints keep their default.
-  const body = anthropic
+  // and burn the time budget before the JSON comes back.
+  const base = anthropic
     ? {
         model: model,
         max_tokens: opts.maxTokens,
         temperature: 0.2,
-        thinking: { type: "disabled" },
         system: messages[0].content,
         messages: [{ role: "user", content: messages[1].content }]
       }
@@ -718,22 +739,31 @@ async function httpCall(provider, model, prompt, opts, signal) {
         temperature: 0.2,
         max_tokens: opts.maxTokens
       };
+  const bodies = requestBodies(anthropic, base);
+  let failure = "";
   try {
-    const res = await fetch(provider.url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal
-    });
-    if (!res.ok) return { error: await httpErrorDetail(res) };
-    const content = anthropic
-      ? ((data => Array.isArray(data && data.content)
-          ? data.content.filter(b => b && b.type === "text" && typeof b.text === "string").map(b => b.text).join("")
-          : "")(await res.json()))
-      : ((data => data && data.choices && data.choices[0] &&
-          data.choices[0].message && data.choices[0].message.content)(await res.json()));
-    if (typeof content !== "string" || !content.trim()) return { error: "empty response" };
-    return { content };
+    for (let i = 0; i < bodies.length; i++) {
+      const res = await fetch(provider.url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodies[i]),
+        signal
+      });
+      if (!res.ok) {
+        failure = await httpErrorDetail(res);
+        if (i < bodies.length - 1 && reasoningFieldRejected(res.status, failure)) continue;
+        return { error: failure };
+      }
+      const content = anthropic
+        ? ((data => Array.isArray(data && data.content)
+            ? data.content.filter(b => b && b.type === "text" && typeof b.text === "string").map(b => b.text).join("")
+            : "")(await res.json()))
+        : ((data => data && data.choices && data.choices[0] &&
+            data.choices[0].message && data.choices[0].message.content)(await res.json()));
+      if (typeof content !== "string" || !content.trim()) return { error: "empty response" };
+      return { content };
+    }
+    return { error: failure || "request failed" };
   } catch (err) {
     return { error: describeFetchError(err, opts.timeoutMs) };
   }

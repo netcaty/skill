@@ -21,8 +21,9 @@ const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 // in the detection table of hooks/auto-commit.sh. LLM access is not per-agent:
 // it is always the manual endpoint in config.json / AUTOCOMMIT_LLM_*.
 //
-// priority is the detection order: brand-specific markers must win over shared
-// ones (several hosts export the same CLAUDE_*/CODEBUDDY_* markers).
+// Detection uses one brand-specific variable per agent; priority decides ties
+// when two hosts are visible at once (for example Claude Code inside a ZCode
+// terminal). Qoder needs two because the hook env and the tool shell differ.
 
 const FALLBACK_AGENT = "zcode";
 const AGY_HOOK_NAME = "auto-commit";
@@ -40,8 +41,7 @@ const AGENT_PROFILES = {
     name: "zcode",
     priority: 20,
     detect(env) {
-      return !!(env.ZCODE_PROJECT_DIR || env.ZCODE_SESSION_ID ||
-        env.ZCODE_NODE_FALLBACK_EXEC_PATH || env.ZCODE_WINDOWS_APP_INSTALL_DIR);
+      return !!env.ZCODE_SESSION_ID;
     },
     installDir(home) {
       return path.join(home, ".zcode", "hooks", "auto-commit");
@@ -58,12 +58,9 @@ const AGENT_PROFILES = {
     name: "workbuddy",
     priority: 10,
     detect(env) {
-      // WorkBuddy 5.12 no longer exports WB_SHT_INSTDIR,
-      // WORKBUDDY_NODE_FALLBACK_EXEC_PATH, WORKBUDDY_*_APP_INSTALL_DIR or
-      // WORKBUDDY_PROJECT_DIR (the hook still accepts the last as a legacy hint).
-      return /\bworkbuddy\b/i.test(env.WORKBUDDY_PRODUCT_NAME || "") ||
-        !!(env.WORKBUDDY_APP_NAME || env.WORKBUDDY_APP_PATH ||
-          env.WORKBUDDY_IS_PACKAGED);
+      // WorkBuddy 5.12 still exports the product name (APP_NAME/APP_PATH/
+      // IS_PACKAGED are the same signal; one is enough).
+      return /\bworkbuddy\b/i.test(env.WORKBUDDY_PRODUCT_NAME || "");
     },
     installDir(home) {
       return path.join(home, ".workbuddy", "hooks", "auto-commit");
@@ -81,10 +78,10 @@ const AGENT_PROFILES = {
   claude: defineAgent({
     name: "claude",
     priority: 30,
-    // Only Claude Code's own markers may select claude, and this profile is
-    // deliberately checked after zcode's: ZCode exports a CLAUDE_* pair too.
+    // CLAUDECODE is set only inside Claude Code; ZCode's CLAUDE_* variables do
+    // not collide with it, and this profile still runs after zcode's.
     detect(env) {
-      return !!(env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT || env.CLAUDE_CODE_SSE_PORT);
+      return !!env.CLAUDECODE;
     },
     installDir(home) {
       return path.join(home, ".claude", "hooks", "auto-commit");
@@ -103,11 +100,10 @@ const AGENT_PROFILES = {
   qoder: defineAgent({
     name: "qoder",
     priority: 35,
-    // QODER_PROJECT_DIR is the documented hook variable
-    // (docs.qoder.com/cli/hooks); QODER_CLI is only set in the tool shell.
+    // QODER_PROJECT_DIR exists in the hook env; QODER_CLI is the tool-shell
+    // equivalent. One of the two covers each context.
     detect(env) {
-      return !!(env.QODER_PROJECT_DIR || env.QODER_HOOK_SOURCE || env.QODER_CLI ||
-        env.QODER_CONFIG_DIR || env.QODER_HOME);
+      return !!(env.QODER_PROJECT_DIR || env.QODER_CLI);
     },
     installDir(home) {
       return path.join(home, ".qoder", "hooks", "auto-commit");
@@ -156,8 +152,7 @@ function installScript(agent) { return path.join(installDir(agent), SCRIPT_NAME)
 function installHelper(agent) { return path.join(installDir(agent), HELPER_NAME); }
 function stateFile(agent) { return path.join(installDir(agent), "install-state.json"); }
 
-// Same env-prefix detection as the marker table in hooks/auto-commit.sh; keep
-// both in sync.
+// Same one-marker-per-agent table as hooks/auto-commit.sh; keep both in sync.
 function detectAgent() {
   const profiles = Object.values(AGENT_PROFILES).sort((a, b) => a.priority - b.priority);
   for (const profile of profiles) {

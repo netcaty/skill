@@ -41,76 +41,60 @@ function cleanEnv(extra) {
   return { ...env, ...extra };
 }
 
+// Start from a host-free environment: ambient ZCode/Claude/... markers would
+// otherwise outrank the case under test.
+const MANAGED = /^(ANTHROPIC_|ANTIGRAVITY_|AGY_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_|QODER)/i;
+
 function withEnv(patch, fn) {
-  const keys = Object.keys(patch);
-  const saved = {};
-  for (const key of keys) {
-    saved[key] = process.env[key];
-    if (patch[key] === undefined) delete process.env[key];
-    else process.env[key] = patch[key];
+  const saved = new Map();
+  const remember = name => {
+    if (!saved.has(name)) saved.set(name, process.env[name]);
+  };
+  for (const name of Object.keys(process.env)) {
+    if (!MANAGED.test(name)) continue;
+    remember(name);
+    delete process.env[name];
+  }
+  for (const [key, value] of Object.entries(patch)) {
+    remember(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
   }
   try {
     return fn();
   } finally {
-    for (const key of keys) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
   }
 }
 
-const NO_QODER = {
-  QODER_PROJECT_DIR: undefined,
-  QODER_HOOK_SOURCE: undefined,
-  QODER_CLI: undefined,
-  QODER_CONFIG_DIR: undefined,
-  QODER_HOME: undefined
-};
-
-test("detectAgent identifies qoder from QODER_* markers and yields to claude", () => {
+test("detectAgent identifies qoder from its two context markers and yields to claude", () => {
   const lib = require(LIB);
   withEnv({
-    ...NO_QODER,
     QODER_PROJECT_DIR: "C:/src/skill",
-    CLAUDECODE: undefined,
-    CLAUDE_PROJECT_DIR: "C:/src/skill",
-    ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined,
-    ANTIGRAVITY_CONVERSATION_ID: undefined
+    CLAUDE_PROJECT_DIR: "C:/src/skill"
   }, () => {
     assert.strictEqual(lib.detectAgent(), "qoder");
   });
 
-  // The tool-shell env has QODER_CLI/QODER_HOME but no QODER_PROJECT_DIR.
+  // The tool-shell env has QODER_CLI but no QODER_PROJECT_DIR.
   withEnv({
-    ...NO_QODER,
-    QODER_CLI: "1",
-    QODER_HOME: "C:/Users/test/.qoder",
-    CLAUDECODE: undefined,
-    ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined,
-    ANTIGRAVITY_CONVERSATION_ID: undefined
+    QODER_CLI: "1"
   }, () => {
     assert.strictEqual(lib.detectAgent(), "qoder");
   });
 
   // A Claude session inside a Qoder terminal keeps CLAUDECODE; claude wins.
   withEnv({
-    ...NO_QODER,
-    QODER_HOME: "C:/Users/test/.qoder",
+    QODER_PROJECT_DIR: "C:/src/skill",
     CLAUDECODE: "1"
   }, () => {
     assert.strictEqual(lib.detectAgent(), "claude");
   });
 
-  withEnv({
-    ...NO_QODER,
-    CLAUDECODE: undefined,
-    CLAUDE_PROJECT_DIR: undefined,
-    ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined,
-    ANTIGRAVITY_CONVERSATION_ID: undefined
-  }, () => {
+  withEnv({}, () => {
     assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT);
   });
 });

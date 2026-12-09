@@ -28,9 +28,9 @@ script_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)
 # --- Host agent -------------------------------------------------------------
 # Identified by plain parameter expansion - no subprocess, no process scan. The
 # marker table mirrors AGENT_PROFILES in scripts/lib.cjs (the authoritative
-# source); rows run in order, brand-specific markers before shared ones, because
-# WorkBuddy and ZCode both export a CLAUDE_*/CODEBUDDY_*-style pair. An agent
-# with no matching row stays "unknown" unless AUTOCOMMIT_AGENT was pre-set.
+# source): the minimal brand-specific markers per agent, in priority order. An
+# agent with no matching row stays "unknown" unless AUTOCOMMIT_AGENT was pre-set.
+# codebuddy has no install profile; its row only selects the runtime binary.
 agent=unknown
 while IFS='|' read -r name vars && [ -n "$name" ]; do
   for marker in $vars; do
@@ -43,10 +43,10 @@ while IFS='|' read -r name vars && [ -n "$name" ]; do
     fi
   done
 done <<'EOF'
-workbuddy|WORKBUDDY_PRODUCT_NAME WORKBUDDY_APP_NAME WORKBUDDY_APP_PATH WORKBUDDY_IS_PACKAGED
-zcode|ZCODE_PROJECT_DIR ZCODE_SESSION_ID ZCODE_NODE_FALLBACK_EXEC_PATH ZCODE_WINDOWS_APP_INSTALL_DIR
-claude|CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SSE_PORT
-qoder|QODER_PROJECT_DIR QODER_HOOK_SOURCE QODER_CLI QODER_CONFIG_DIR QODER_HOME
+workbuddy|WORKBUDDY_PRODUCT_NAME
+zcode|ZCODE_SESSION_ID
+claude|CLAUDECODE
+qoder|QODER_PROJECT_DIR QODER_CLI
 agy|ANTIGRAVITY_CONVERSATION_ID
 codebuddy|CODEBUDDY_HOST CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT
 EOF

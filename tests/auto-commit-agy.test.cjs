@@ -41,20 +41,31 @@ function cleanEnv(extra) {
   return { ...env, ...extra };
 }
 
+// Start from a host-free environment: ambient ZCode/Claude/... markers would
+// otherwise outrank the case under test.
+const MANAGED = /^(ANTHROPIC_|ANTIGRAVITY_|AGY_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_|QODER)/i;
+
 function withEnv(patch, fn) {
-  const keys = Object.keys(patch);
-  const saved = {};
-  for (const key of keys) {
-    saved[key] = process.env[key];
-    if (patch[key] === undefined) delete process.env[key];
-    else process.env[key] = patch[key];
+  const saved = new Map();
+  const remember = name => {
+    if (!saved.has(name)) saved.set(name, process.env[name]);
+  };
+  for (const name of Object.keys(process.env)) {
+    if (!MANAGED.test(name)) continue;
+    remember(name);
+    delete process.env[name];
+  }
+  for (const [key, value] of Object.entries(patch)) {
+    remember(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
   }
   try {
     return fn();
   } finally {
-    for (const key of keys) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
   }
 }
@@ -62,31 +73,14 @@ function withEnv(patch, fn) {
 test("detectAgent identifies agy only from ANTIGRAVITY_CONVERSATION_ID and yields to claude", () => {
   const lib = require(LIB);
   withEnv({
-    ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d",
-    CLAUDECODE: undefined,
-    ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined,
-    QODER_PROJECT_DIR: undefined,
-    QODER_HOOK_SOURCE: undefined,
-    QODER_CLI: undefined,
-    QODER_CONFIG_DIR: undefined,
-    QODER_HOME: undefined
+    ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d"
   }, () => {
     assert.strictEqual(lib.detectAgent(), "agy");
   });
 
   withEnv({
-    ANTIGRAVITY_CONVERSATION_ID: undefined,
     ANTIGRAVITY_AGENT: "1",
-    AGY_CLI: "1",
-    CLAUDECODE: undefined,
-    ZCODE_SESSION_ID: undefined,
-    WORKBUDDY_APP_PATH: undefined,
-    QODER_PROJECT_DIR: undefined,
-    QODER_HOOK_SOURCE: undefined,
-    QODER_CLI: undefined,
-    QODER_CONFIG_DIR: undefined,
-    QODER_HOME: undefined
+    AGY_CLI: "1"
   }, () => {
     assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT);
   });

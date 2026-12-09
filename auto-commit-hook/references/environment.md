@@ -59,7 +59,11 @@ internals.
 
 The hook shell reads host markers only to locate the workspace and select the
 runtime (`ZCODE_*`, `WORKBUDDY_*`, `CODEBUDDY_*`, `CLAUDE_*`, `QODER_*`,
-`ANTIGRAVITY_*`, and the `*_PROJECT_DIR` variables). The message helper does not
-read any LLM provider variable: there is no ZCode provider config, no WorkBuddy
-proxy, no `ANTHROPIC_*` endpoint/key, and no session model list. The only LLM
-source is the manual `url` + `key` + `model` trio above.
+`ANTIGRAVITY_*`, and the `*_PROJECT_DIR` variables). Agent detection itself uses
+one marker per host: `WORKBUDDY_PRODUCT_NAME`, `ZCODE_SESSION_ID`, `CLAUDECODE`,
+`QODER_PROJECT_DIR` (hooks) / `QODER_CLI` (tool shell), and
+`ANTIGRAVITY_CONVERSATION_ID`; the other host variables do not affect it. The
+message helper does not read any LLM provider variable: there is no ZCode
+provider config, no WorkBuddy proxy, no `ANTHROPIC_*` endpoint/key, and no
+session model list. The only LLM source is the manual `url` + `key` + `model`
+trio above.
