@@ -45,13 +45,10 @@ The full behaviour list behind the short summary in `SKILL.md`.
   checkpoints cover completed turns only. The check is field-driven and applies
   to every agent that reports either field; hosts that omit them are
   unaffected.
-- On Claude Code without a usable endpoint, the message helper runs `claude -p`.
-  That child runs in the OS temp directory with all hooks disabled through an
-  added settings layer and tools off where supported; session markers are
-  removed and `AUTOCOMMIT_IN_HOOK=1` is set, so a Stop event it fires exits
-  before any git work. The hook itself never reads
-  `~/.claude/.credentials.json` or the Keychain — authentication is the CLI's
-  own.
+- The message helper only talks to the manually configured LLM endpoint
+  (`url` + `key` + `model` in `config.json` / `AUTOCOMMIT_LLM_*`). It reads no
+  host credentials, provider config files or CLI login, and it runs no
+  subprocess.
 - Workspace config lives under `.zcode/` (ZCode), `.qoder/settings.local.json`
   (Qoder) or `.agents/hooks.json` (Antigravity). If that config file is not
   ignored, the auto-commit hook will commit it itself.

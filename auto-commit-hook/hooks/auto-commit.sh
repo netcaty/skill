@@ -73,11 +73,6 @@ trap on_exit EXIT
 # --- Paused: exit before any git or state work ---------------------------------
 [ -e "$script_dir/disabled.json" ] && exit 0
 
-# --- Recursion guard ---------------------------------------------------------
-# Set in the environment of the `claude -p` child; if that child fires a Stop
-# event, stop it before any git or state work.
-[ -n "${AUTOCOMMIT_IN_HOOK:-}" ] && exit 0
-
 # --- Failure visibility ------------------------------------------------------
 # The hook must never block the turn, so it always exits 0; real failures are
 # reported through last-run.json and auto-commit.log instead. AUTOCOMMIT_STATE_DIR

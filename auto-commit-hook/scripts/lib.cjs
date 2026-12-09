@@ -17,9 +17,9 @@ const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 
 // Agent registry — the authoritative install-side facts per supported agent.
 // Adding an agent means adding one defineAgent() entry here; a genuinely new
-// hook format or model source also needs a HOOK_SCHEMA_WRITERS entry (below),
-// a MODEL_SOURCES entry in hooks/auto-commit-msg.cjs and a marker line in the
-// detection table of hooks/auto-commit.sh.
+// hook format also needs a HOOK_SCHEMA_WRITERS entry (below) and a marker line
+// in the detection table of hooks/auto-commit.sh. LLM access is not per-agent:
+// it is always the manual endpoint in config.json / AUTOCOMMIT_LLM_*.
 //
 // priority is the detection order: brand-specific markers must win over shared
 // ones (several hosts export the same CLAUDE_*/CODEBUDDY_* markers).
@@ -911,11 +911,11 @@ const USER_CONFIG_MAX_BYTES = 64 * 1024;
 const USER_CONFIG_MS_MIN = 1000;
 const USER_CONFIG_MS_MAX = 3600000;
 const USER_CONFIG_SETTABLE_KEYS = [
-  "noAi", "noAiScreen", "claudeBin", "aiTimeoutMs", "aiTotalMs", "sourceDir"
+  "noAi", "noAiScreen", "aiTimeoutMs", "aiTotalMs", "sourceDir"
 ];
 const USER_CONFIG_MS_KEYS = ["aiTimeoutMs", "aiTotalMs"];
 const USER_CONFIG_KNOWN_KEYS = [
-  "url", "key", "model", "noAi", "noAiScreen", "claudeBin", "aiTimeoutMs",
+  "url", "key", "model", "noAi", "noAiScreen", "aiTimeoutMs",
   "aiTotalMs", "sourceDir", "savedAt"
 ];
 
@@ -1011,10 +1011,10 @@ function validateConfigValue(key, raw) {
     if (["false", "0", "no", "off"].includes(value)) return false;
     throw new Error(key + " must be true or false");
   }
-  if (key === "claudeBin" || key === "sourceDir") {
+  if (key === "sourceDir") {
     const value = String(raw).trim();
     if (!value) throw new Error(key + " must not be empty");
-    return key === "sourceDir" ? path.resolve(value) : value;
+    return path.resolve(value);
   }
   if (key === "url" || key === "key" || key === "model") {
     throw new Error("use --url/--key/--model for " + key +
@@ -1071,14 +1071,15 @@ function effectiveConfig() {
     else warnings.push("config.json model is empty or malformed");
   }
   const manual = !!(url.value && key.value && model.value.length);
-  if (!manual && (url.value || key.value)) {
-    warnings.push("manual endpoint is incomplete (need url, key and model); " +
-      "AI commit messages need an explicit model (--model or AUTOCOMMIT_LLM_MODEL)");
-  }
   if (!manual) {
-    if (!url.source) url.source = "session";
-    if (!key.source) key.source = "session";
+    if (!url.source) url.source = "unset";
+    if (!key.source) key.source = "unset";
     if (!model.source) model.source = "unset";
+    warnings.push(url.value || key.value || model.value.length
+      ? "manual endpoint is incomplete (need url, key and model); " +
+        "AI commit messages stay disabled"
+      : "no manual LLM endpoint configured; " +
+        "AI commit messages will use the file-list fallback");
   }
 
   const pickBool = (envName, cfgKey) => {
@@ -1090,9 +1091,6 @@ function effectiveConfig() {
   };
   const noAi = pickBool("AUTOCOMMIT_NO_AI", "noAi");
   const noAiScreen = pickBool("AUTOCOMMIT_NO_AI_SCREEN", "noAiScreen");
-
-  const claudeBin = pickString("AUTOCOMMIT_CLAUDE_BIN", "claudeBin");
-  if (!claudeBin.source) claudeBin.source = "auto";
 
   const pickMs = (envName, cfgKey) => {
     const envValue = process.env[envName];
@@ -1121,7 +1119,7 @@ function effectiveConfig() {
     data,
     manual,
     effective: {
-      url, key, model, noAi, noAiScreen, claudeBin, aiTimeoutMs, aiTotalMs,
+      url, key, model, noAi, noAiScreen, aiTimeoutMs, aiTotalMs,
       sourceDir
     },
     warnings

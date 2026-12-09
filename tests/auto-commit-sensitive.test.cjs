@@ -138,8 +138,6 @@ test("noAiScreen disables only the model screen, not the deterministic scan", as
   const c = scanCase(dir, ["config/keys.txt"], "config/keys.txt", [PRIVATE_KEY]);
   c.env.AUTOCOMMIT_NO_AI = "0";
   c.env.AUTOCOMMIT_NO_AI_SCREEN = "1";
-  // Keep the message task offline: this agent has no provider env here.
-  c.env.AUTOCOMMIT_AGENT = "workbuddy";
 
   const res = await runHelper(c.env,
     JSON.stringify({ last_assistant_message: "加了一个配置文件" }));
@@ -159,10 +157,8 @@ test("screening still runs when the final message is empty", async () => {
   const dir = tmp();
   const c = scanCase(dir, ["src/db.ts"], "src/db.ts", ["const url = \"" + DB_URL + "\";"]);
   // The message call stops before the provider lookup, but the screening call
-  // still runs. Pin the agent to one whose provider env is absent, so this
-  // stays offline instead of finding the real `claude` on PATH.
+  // still runs; the missing manual endpoint keeps this offline.
   delete c.env.AUTOCOMMIT_NO_AI;
-  c.env.AUTOCOMMIT_AGENT = "workbuddy";
 
   const res = await runHelper(c.env, JSON.stringify({}));
 

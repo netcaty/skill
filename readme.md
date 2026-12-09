@@ -38,7 +38,7 @@ agent 会先请求执行该命令的权限，确认后即完成安装，效果�
 |---|---|
 | 安装 skill | bash + curl + tar（方式一、方式三）或 git（方式二）；Windows 用 Git Bash，macOS 用自带 bash 即可 |
 | 启用 hook | `bash scripts/run.sh install`（自动发现 node 或 ZCode / CodeBuddy / WorkBuddy 真正的 Electron 主程序，Windows 与 macOS 应用路径都会探测；WorkBuddy 5.12+ 用 `versions\<ver>\WorkBuddy-app.exe`，安装根目录的 `WorkBuddy.exe` 只是启动壳）+ git + bash |
-| 运行 hook（每回合） | git + bash；AI 提交信息需要显式配置一个模型（`config --model` 或 `AUTOCOMMIT_LLM_MODEL`），端点/密钥可复用宿主会话（Claude Code 下也可用 `claude` 的登录态兜底），未配置或失败时自动退化为文件列表式的 `chore:` 信息 |
+| 运行 hook（每回合） | git + bash；AI 提交信息需要手动配置完整端点（`config --url/--key/--model` 或 `AUTOCOMMIT_LLM_*`），不读取宿主会话的 provider；未配置或失败时自动退化为文件列表式的 `chore:` 信息 |
 
 ## 目录结构
 

@@ -81,24 +81,26 @@ test("saving creates config.json and --show masks the key", () => {
   }
 });
 
-test("--model alone configures a model for the session endpoint", () => {
+test("--model alone stores a model but leaves the endpoint incomplete", () => {
   const dir = tmp();
   const save = run(dir, ["--model", "explicit/model"]);
   assert.strictEqual(save.status, 0, save.stderr);
+  assert.match(save.stdout, /incomplete manual endpoint/);
   const data = readConfig(dir);
   assert.deepStrictEqual(data.model, ["explicit/model"]);
   assert.ok(!("url" in data) && !("key" in data));
 
   const show = run(dir, ["--show"]);
   assert.strictEqual(show.status, 0, show.stderr);
-  assert.match(show.stdout, /url\s+: \(session provider\)/);
+  assert.match(show.stdout, /url\s+: \(none\)\s+\[unset\]/);
   assert.match(show.stdout, /model\s+: explicit\/model\s+\[config\]/);
+  assert.match(show.stdout, /manual endpoint is incomplete/);
 
   const json = JSON.parse(run(dir, ["--show", "--json"]).stdout);
   assert.deepStrictEqual(json.effective.model.value, ["explicit/model"]);
   assert.strictEqual(json.effective.model.source, "config");
-  assert.strictEqual(json.effective.url.source, "session");
-  assert.strictEqual(json.effective.key.source, "session");
+  assert.strictEqual(json.effective.url.source, "unset");
+  assert.strictEqual(json.effective.key.source, "unset");
 });
 
 test("--url/--key without a model warns that AI stays disabled", () => {
@@ -114,6 +116,7 @@ test("an unconfigured model is shown as not configured", () => {
   const show = run(dir, ["--show"]);
   assert.strictEqual(show.status, 0, show.stderr);
   assert.match(show.stdout, /model\s+: \(not configured\)\s+\[unset\]/);
+  assert.match(show.stdout, /no manual LLM endpoint configured/);
 });
 
 test("saving merges existing and unknown keys", () => {
@@ -134,14 +137,12 @@ test("saving merges existing and unknown keys", () => {
 test("--set and --unset apply typed values and preserve the rest", () => {
   const dir = tmp();
   const set = run(dir, ["--set", "noAi=true", "--set", "noAiScreen=true",
-    "--set", "aiTimeoutMs=12000", "--set", "claudeBin=/opt/claude",
-    "--set", "sourceDir=."]);
+    "--set", "aiTimeoutMs=12000", "--set", "sourceDir=."]);
   assert.strictEqual(set.status, 0, set.stderr);
   let data = readConfig(dir);
   assert.strictEqual(data.noAi, true);
   assert.strictEqual(data.noAiScreen, true);
   assert.strictEqual(data.aiTimeoutMs, 12000);
-  assert.strictEqual(data.claudeBin, "/opt/claude");
   assert.strictEqual(data.sourceDir, path.resolve("."));
 
   const unset = run(dir, ["--unset", "noAi", "--unset", "noAiScreen",
@@ -151,7 +152,7 @@ test("--set and --unset apply typed values and preserve the rest", () => {
   assert.ok(!("noAi" in data));
   assert.ok(!("noAiScreen" in data));
   assert.ok(!("aiTimeoutMs" in data));
-  assert.strictEqual(data.claudeBin, "/opt/claude");
+  assert.strictEqual(data.sourceDir, path.resolve("."));
 });
 
 test("--set rejects secrets, unknown keys and malformed values", () => {
@@ -250,28 +251,6 @@ test("hook runtimeSettings resolves env > config and ignores settings-only files
 
     process.env.AUTOCOMMIT_NO_AI = "1";
     assert.strictEqual(helper.noAiReason(helper.runtimeSettings()), "AUTOCOMMIT_NO_AI=1");
-  } finally {
-    for (const key of keys) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
-    }
-  }
-});
-
-test("claudeBin resolution prefers env over config.json", () => {
-  const helper = require(HELPER);
-  const dir = tmp();
-  fs.writeFileSync(configPath(dir), JSON.stringify({ claudeBin: "/cfg/claude" }));
-  const keys = ["AUTOCOMMIT_CONFIG", "AUTOCOMMIT_CLAUDE_BIN"];
-  const saved = {};
-  for (const key of keys) saved[key] = process.env[key];
-  try {
-    process.env.AUTOCOMMIT_CONFIG = configPath(dir);
-    delete process.env.AUTOCOMMIT_CLAUDE_BIN;
-    assert.strictEqual(helper.runtimeSettings().claudeBin, "/cfg/claude");
-
-    process.env.AUTOCOMMIT_CLAUDE_BIN = "/env/claude";
-    assert.strictEqual(helper.runtimeSettings().claudeBin, "/env/claude");
   } finally {
     for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];

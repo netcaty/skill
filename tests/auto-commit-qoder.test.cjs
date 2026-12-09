@@ -210,7 +210,7 @@ test("command-flat-claude schema installs, reports status, and uninstalls withou
   assert.deepStrictEqual(afterJson, sibling);
 });
 
-test("loadProvider for qoder reports qoder unavailable note without falling back to claude/zcode", () => {
+test("loadProvider for qoder uses only the manual endpoint and ignores ANTHROPIC_*", () => {
   const helper = require(HELPER);
   const dir = tmp();
   const notes = [];
@@ -228,7 +228,8 @@ test("loadProvider for qoder reports qoder unavailable note without falling back
     const provider = helper.loadProvider(notes, helper.runtimeSettings());
     assert.strictEqual(provider, null);
     assert.strictEqual(notes.length, 1);
-    assert.strictEqual(notes[0].source, "qoder");
+    assert.strictEqual(notes[0].source, "manual");
+    assert.match(notes[0].reason, /no manual LLM endpoint configured/);
   });
 });
 

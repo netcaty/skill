@@ -226,7 +226,7 @@ test("parsePayload reads Antigravity transcriptPath and stops at USER_INPUT boun
   assert.strictEqual(helper.parsePayload(JSON.stringify({ transcriptPath: aborted })), "");
 });
 
-test("loadProvider for agy reports agy unavailable note without falling back to claude/zcode", () => {
+test("loadProvider for agy uses only the manual endpoint and ignores ANTHROPIC_*", () => {
   const helper = require(HELPER);
   const dir = tmp();
   const notes = [];
@@ -244,7 +244,8 @@ test("loadProvider for agy reports agy unavailable note without falling back to 
     const provider = helper.loadProvider(notes, helper.runtimeSettings());
     assert.strictEqual(provider, null);
     assert.strictEqual(notes.length, 1);
-    assert.strictEqual(notes[0].source, "agy");
+    assert.strictEqual(notes[0].source, "manual");
+    assert.match(notes[0].reason, /no manual LLM endpoint configured/);
   });
 });
 

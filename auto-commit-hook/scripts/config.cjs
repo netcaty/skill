@@ -38,8 +38,7 @@ function parseArgs(argv) {
     throw new Error("--show cannot be combined with write options");
   }
   if ((opts.url || opts.key) && (!opts.url || !opts.key)) {
-    throw new Error("--url and --key are required together " +
-      "(or use --model alone to reuse the host endpoint)");
+    throw new Error("--url and --key are required together");
   }
   if (!opts.clear && !opts.show && !opts.help && !writes) {
     throw new Error("nothing to do (use --model/--url/--set/--unset, --show or --clear)");
@@ -97,8 +96,7 @@ function save(opts) {
     else if (opts.model) throw new Error("--model must not be empty");
     else if (data.model === undefined) {
       warnings.push("no --model given; AI commit messages stay disabled until a model is configured");
-    }
-  }
+    }  }
 
   for (const item of assignments) {
     data[item.key] = lib.validateConfigValue(item.key, item.value);
@@ -109,11 +107,11 @@ function save(opts) {
   }
   data.savedAt = new Date().toISOString();
 
-  const partial = (data.url || data.key) &&
+  const partial = (data.url || data.key || data.model) &&
     !(data.url && data.key && lib.normalizeModels(data.model).length);
   if (partial) {
     warnings.push("incomplete manual endpoint (need url, key and model); " +
-      "AI commit messages stay disabled until a model is configured");
+      "AI commit messages stay disabled");
   }
 
   lib.writeUserConfig(data);
@@ -143,10 +141,7 @@ function show(opts) {
   const endpointLine = (key, valueOverride) => {
     const item = info.effective[key];
     const value = valueOverride !== undefined ? valueOverride : item.value;
-    const shown = value === ""
-      ? (item.source === "session" ? "(session provider)" : "(none)")
-      : value;
-    line(key, shown, item.source);
+    line(key, value === "" ? "(none)" : value, item.source);
   };
   endpointLine("url");
   endpointLine("key", lib.maskSecret(info.effective.key.value));
@@ -157,14 +152,10 @@ function show(opts) {
   line("noAi", String(info.effective.noAi.value), info.effective.noAi.source);
   line("noAiScreen", String(info.effective.noAiScreen.value),
     info.effective.noAiScreen.source);
-  line("claudeBin", info.effective.claudeBin.value || "(auto)", info.effective.claudeBin.source);
-  const msText = (item, httpDefault, cliDefault) => {
-    if (item.value !== null) return String(item.value);
-    return httpDefault + " (HTTP) / " + cliDefault + " (cli)";
-  };
-  line("aiTimeoutMs", msText(info.effective.aiTimeoutMs, 8000, 18000),
+  const msText = (item, fallback) => item.value !== null ? String(item.value) : fallback;
+  line("aiTimeoutMs", msText(info.effective.aiTimeoutMs, "8000 (per attempt)"),
     info.effective.aiTimeoutMs.source);
-  line("aiTotalMs", msText(info.effective.aiTotalMs, 13000, 20000),
+  line("aiTotalMs", msText(info.effective.aiTotalMs, "13000 (per task)"),
     info.effective.aiTotalMs.source);
   line("sourceDir", info.effective.sourceDir.value ||
     "(from .source.json)", info.effective.sourceDir.source);
@@ -180,15 +171,14 @@ function main() {
       "Manage ~/.agents/skills/auto-commit-hook/config.json. The hook only reads",
       "this file; environment variables outrank it per key.",
       "",
-      "LLM configuration:",
-      "  --model <id[,id...]>   model id(s) for AI commit messages, tried in order;",
-      "                         required for AI messages, no session model is used",
-      "  --url <llm-url>        optional endpoint override (with --key); without it",
-      "                         the host session endpoint is used when available",
-      "  --key <api-key>        endpoint key (stored in config.json, chmod 600 on unix)",
+      "Manual LLM endpoint (all three required):",
+      "  --url <llm-url>        full endpoint URL, anthropic (/v1/messages) or",
+      "                         openai (/v1/chat/completions) style",
+      "  --key <api-key>        API key (stored in config.json, chmod 600 on unix)",
+      "  --model <id[,id...]>   model id(s), tried in order",
       "",
       "Runtime settings (file only; never pass a key through --set):",
-      "  --set key=value        one of: noAi, noAiScreen, claudeBin, aiTimeoutMs,",
+      "  --set key=value        one of: noAi, noAiScreen, aiTimeoutMs,",
       "                         aiTotalMs, sourceDir; repeatable",
       "  --unset key            remove a saved key; repeatable",
       "",
@@ -203,7 +193,7 @@ function main() {
     if (fs.existsSync(file)) {
       fs.rmSync(file);
       console.log(opts.json ? JSON.stringify({ file, cleared: true })
-        : "Cleared " + file + " (AI commit messages need a model configured again).");
+        : "Cleared " + file + " (AI commit messages disabled until a manual endpoint is configured).");
     } else {
       console.log(opts.json ? JSON.stringify({ file, cleared: false })
         : "No config to clear (" + file + ").");

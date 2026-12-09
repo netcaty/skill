@@ -1,6 +1,5 @@
-// Offline tests for the explicit-model rule: the endpoint and key may come
-// from the host session, but the model id must come from config.json /
-// AUTOCOMMIT_LLM_MODEL. Session model lists are never used.
+// Offline tests for the manual-only LLM rule: url, key and model come from
+// config.json / AUTOCOMMIT_LLM_*; no host session provider is consulted.
 "use strict";
 
 const { test, after } = require("node:test");
@@ -57,130 +56,120 @@ function noteText(notes) {
   return notes.map(item => item.reason).join("\n");
 }
 
-function zcodeProviderConfig(dir) {
-  const file = path.join(dir, "provider_config.json");
-  fs.writeFileSync(file, JSON.stringify({
+function writeConfig(dir, data) {
+  const file = path.join(dir, "config.json");
+  fs.writeFileSync(file, JSON.stringify(data));
+  return file;
+}
+
+test("no manual endpoint means no provider and an actionable note", () => {
+  const dir = tmp();
+  const notes = [];
+  withEnv({
+    AUTOCOMMIT_AGENT: "zcode",
+    AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
+    AUTOCOMMIT_LLM_URL: undefined,
+    AUTOCOMMIT_LLM_KEY: undefined,
+    AUTOCOMMIT_LLM_MODEL: undefined
+  }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.strictEqual(provider, null);
+    assert.strictEqual(notes.length, 1);
+    assert.strictEqual(notes[0].source, "manual");
+    assert.match(noteText(notes), /no manual LLM endpoint configured/);
+  });
+});
+
+test("config.json url + key + model is the provider", () => {
+  const dir = tmp();
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    key: "secret",
+    model: ["model-a", "model-b"]
+  });
+  const notes = [];
+  withEnv({ AUTOCOMMIT_AGENT: "claude", AUTOCOMMIT_CONFIG: cfg }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.ok(provider, noteText(notes));
+    assert.strictEqual(provider.source, "manual");
+    assert.strictEqual(provider.kind, "anthropic");
+    assert.deepStrictEqual(provider.models, ["model-a", "model-b"]);
+    assert.strictEqual(provider.url, "http://127.0.0.1:9/v1/messages");
+  });
+});
+
+test("AUTOCOMMIT_LLM_* overrides config.json per key", () => {
+  const dir = tmp();
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:1/v1/messages",
+    key: "config-key",
+    model: ["config-model"]
+  });
+  const notes = [];
+  withEnv({
+    AUTOCOMMIT_AGENT: "zcode",
+    AUTOCOMMIT_CONFIG: cfg,
+    AUTOCOMMIT_LLM_URL: "http://127.0.0.1:2/v1/chat/completions",
+    AUTOCOMMIT_LLM_KEY: "env-key",
+    AUTOCOMMIT_LLM_MODEL: "env-model"
+  }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.ok(provider, noteText(notes));
+    assert.strictEqual(provider.url, "http://127.0.0.1:2/v1/chat/completions");
+    assert.strictEqual(provider.kind, undefined);
+    assert.deepStrictEqual(provider.models, ["env-model"]);
+  });
+});
+
+test("a partial manual endpoint is reported instead of used", () => {
+  const dir = tmp();
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    key: "secret"
+  });
+  const notes = [];
+  withEnv({ AUTOCOMMIT_AGENT: "zcode", AUTOCOMMIT_CONFIG: cfg }, () => {
+    assert.strictEqual(helper.loadProvider(notes, helper.runtimeSettings()), null);
+    assert.match(noteText(notes), /incomplete manual endpoint/);
+  });
+});
+
+test("host session provider data is ignored", () => {
+  const dir = tmp();
+  const providerFile = path.join(dir, "provider_config.json");
+  fs.writeFileSync(providerFile, JSON.stringify({
     config: {
       providerConfigRules: {
         providerRules: [{
-          providerId: "unstable-id",
+          providerId: "p",
           config: {
-            access: { type: "api-key", apiKey: "session-key" },
+            access: { apiKey: "session-key" },
             api: { type: "anthropic-messages", baseUrl: "http://127.0.0.1:9" },
-            modelOrder: ["session/model-a", "session/model-b"]
+            modelOrder: ["session/model"]
           }
         }]
       }
     }
   }));
-  return file;
-}
-
-test("zcode provider config supplies endpoint and key but never a model", () => {
-  const dir = tmp();
   const notes = [];
   withEnv({
-    AUTOCOMMIT_AGENT: "zcode",
-    AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
-    AUTOCOMMIT_PROVIDER_CONFIG: zcodeProviderConfig(dir),
-    AUTOCOMMIT_LLM_MODEL: undefined
-  }, () => {
-    const provider = helper.loadProvider(notes, helper.runtimeSettings());
-    assert.strictEqual(provider, null);
-    assert.match(noteText(notes), /no model configured/);
-    assert.doesNotMatch(noteText(notes), /provider config not readable/);
-  });
-});
-
-test("model alone in config.json pairs with the ZCode session endpoint", () => {
-  const dir = tmp();
-  const cfg = path.join(dir, "config.json");
-  fs.writeFileSync(cfg, JSON.stringify({ model: ["explicit/model"] }));
-  const notes = [];
-  withEnv({
-    AUTOCOMMIT_AGENT: "zcode",
-    AUTOCOMMIT_CONFIG: cfg,
-    AUTOCOMMIT_PROVIDER_CONFIG: zcodeProviderConfig(dir),
-    AUTOCOMMIT_LLM_MODEL: undefined
-  }, () => {
-    const provider = helper.loadProvider(notes, helper.runtimeSettings());
-    assert.ok(provider, noteText(notes));
-    assert.strictEqual(provider.source, "zcode");
-    assert.strictEqual(provider.kind, "zcode-anthropic");
-    assert.deepStrictEqual(provider.models, ["explicit/model"]);
-    assert.strictEqual(provider.url, "http://127.0.0.1:9/v1/messages");
-  });
-});
-
-test("WorkBuddy proxy supplies endpoint and token but not the model", () => {
-  const dir = tmp();
-  const base = {
     AUTOCOMMIT_AGENT: "workbuddy",
     AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
+    AUTOCOMMIT_PROVIDER_CONFIG: providerFile,
+    ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: providerFile,
     WORKBUDDY_VLM_CHAT_URL: "http://127.0.0.1:9/chat",
     WORKBUDDY_VLM_AUTH_TOKEN: "token",
     WORKBUDDY_VLM_CONTEXT: "context",
     CODEBUDDY_CURRENT_MODEL_ID: "session/model",
-    WORKBUDDY_VLM_MODEL: "session/model"
-  };
-
-  let notes = [];
-  withEnv({ ...base, AUTOCOMMIT_LLM_MODEL: undefined }, () => {
-    assert.strictEqual(helper.loadProvider(notes, helper.runtimeSettings()), null);
-    assert.match(noteText(notes), /no model configured/);
-  });
-
-  notes = [];
-  withEnv({ ...base, AUTOCOMMIT_LLM_MODEL: "explicit/model" }, () => {
-    const provider = helper.loadProvider(notes, helper.runtimeSettings());
-    assert.ok(provider, noteText(notes));
-    assert.strictEqual(provider.kind, "workbuddy");
-    assert.deepStrictEqual(provider.models, ["explicit/model"]);
-  });
-});
-
-test("Claude Code session aliases never become model candidates", () => {
-  const dir = tmp();
-  const base = {
-    AUTOCOMMIT_AGENT: "claude",
-    AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
+    WORKBUDDY_VLM_MODEL: "session/model",
     ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
     ANTHROPIC_AUTH_TOKEN: "token",
+    ANTHROPIC_API_KEY: "token",
     ANTHROPIC_MODEL: "session/model",
-    ANTHROPIC_SMALL_FAST_MODEL: "session/fast",
-    ANTHROPIC_DEFAULT_HAIKU_MODEL: "session/haiku",
-    CLAUDE_CODE_MODEL_CAPABILITIES: "capability/model=thinking"
-  };
-
-  let notes = [];
-  withEnv({ ...base, AUTOCOMMIT_LLM_MODEL: undefined, AUTOCOMMIT_CLAUDE_BIN: undefined }, () => {
-    assert.strictEqual(helper.loadProvider(notes, helper.runtimeSettings()), null);
-    assert.match(noteText(notes), /no model configured/);
-  });
-
-  notes = [];
-  withEnv({ ...base, AUTOCOMMIT_LLM_MODEL: "explicit/model" }, () => {
-    const provider = helper.loadProvider(notes, helper.runtimeSettings());
-    assert.ok(provider, noteText(notes));
-    assert.strictEqual(provider.kind, "zcode-anthropic");
-    assert.deepStrictEqual(provider.models, ["explicit/model"]);
-    assert.strictEqual(provider.url, "http://127.0.0.1:9/v1/messages");
-  });
-});
-
-test("AUTOCOMMIT_LLM_MODEL outranks config.json model", () => {
-  const dir = tmp();
-  const cfg = path.join(dir, "config.json");
-  fs.writeFileSync(cfg, JSON.stringify({ model: ["config/model"] }));
-  const notes = [];
-  withEnv({
-    AUTOCOMMIT_AGENT: "zcode",
-    AUTOCOMMIT_CONFIG: cfg,
-    AUTOCOMMIT_PROVIDER_CONFIG: zcodeProviderConfig(dir),
-    AUTOCOMMIT_LLM_MODEL: "env/model"
+    ANTHROPIC_SMALL_FAST_MODEL: "session/fast"
   }, () => {
     const provider = helper.loadProvider(notes, helper.runtimeSettings());
-    assert.ok(provider, noteText(notes));
-    assert.deepStrictEqual(provider.models, ["env/model"]);
+    assert.strictEqual(provider, null);
+    assert.match(noteText(notes), /no manual LLM endpoint configured/);
   });
 });

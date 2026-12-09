@@ -26,14 +26,14 @@ of band instead of aborting:
   output schema is not verified); set `AUTOCOMMIT_NOTIFY_STDOUT=1` to force the
   same JSON channel for testing.
 - Expected skips — not a repository, clean tree, merge/rebase in progress,
-  detached HEAD — are not failures and are never reported. A missing model
-  also falls back to a file-list placeholder by design and is not a failure,
-  but the attempt is recorded in `last-run.json` under `ai`: `ok` (source,
-  model, duration), `disabled` (`AUTOCOMMIT_NO_AI=1`), `skipped` (empty agent
-  reply), `unavailable` (the provider sources checked and why each was empty),
-  or `error` (each model's HTTP/network/timeout failure). `status` prints it as
-  an `ai:` line. Only the message is the placeholder; the commit itself
-  succeeds.
+  detached HEAD — are not failures and are never reported. A missing manual
+  endpoint also falls back to a file-list placeholder by design and is not a
+  failure, but the attempt is recorded in `last-run.json` under `ai`: `ok`
+  (source, model, duration), `disabled` (`AUTOCOMMIT_NO_AI=1`), `skipped`
+  (empty agent reply), `unavailable` (the manual endpoint is missing or
+  incomplete), or `error` (each model's HTTP/network/timeout failure). `status`
+  prints it as an `ai:` line. Only the message is the placeholder; the commit
+  itself succeeds.
 - If a sensitive file cannot be unstaged, the hook aborts the commit, unstages
   everything, and reports stage `sensitive gate` instead of risking a leak.
 
@@ -84,27 +84,17 @@ git -C /path/to/repo log -1
   `git config --global --add safe.directory <repo>`
 - **Generic or subject-only message**: no model produced a usable draft, so the
   message is the deterministic file list (`chore: update a.txt, b.txt and N
-  more files`), or the helper did not run. The commonest cause is no explicit
-  model: check `config --show` for a `model` line other than `(not configured)`
-  and set one with `config --model <id>` (or `AUTOCOMMIT_LLM_MODEL`); the
-  session's own model is never reused.
+  more files`), or the helper did not run. The commonest cause is no complete
+  manual endpoint: `config --show` must show a real `url`, `key` and `model`
+  (not `(none)` / `(not configured)`); set them with
+  `config --url <url> --key <key> --model <models>` or `AUTOCOMMIT_LLM_*`. The
+  hook never uses a host session provider.
   `status` prints an `ai:` line: `disabled` for the message means
   `AUTOCOMMIT_NO_AI=1` / `noAi` (both model calls off); a `disabled` screen
   alone can also come from `AUTOCOMMIT_NO_AI_SCREEN` / `noAiScreen`.
-  `skipped` means the Stop payload had no final message, `unavailable` lists
-  every provider source checked and why it was empty, and `error` lists each
-  model's HTTP/network/timeout failure. `last-run.json` has the same object
-  under `ai`. For the ZCode source, the provider config
-  (`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`, default `~/.zcode/v2/provider_config.json`)
-  supplies only the endpoint and key: the first rule with a `baseUrl` and an
-  `access.apiKey` wins (`providerId` is user-set and never used for selection);
-  its `api.type` decides request style and auth (`anthropic-messages` and
-  `openai-chat-completions` both supported). Its `modelOrder` is ignored —
-  `no model configured` in `checked` means `config.json model` /
-  `AUTOCOMMIT_LLM_MODEL` is still unset.
-  On Claude Code the `checked` list may also say
-  `claude-cli: claude executable not found...`; an `error` attempt from that
-  fallback shows `Not logged in`, `exit N` or `timeout after ... ms`.
+  `skipped` means the Stop payload had no final message, `unavailable` means
+  the manual endpoint is missing or incomplete, and `error` lists each model's
+  HTTP/network/timeout failure. `last-run.json` has the same object under `ai`.
 - **Double commits**: installed in both scopes; uninstall one. On Claude Code
   also check both project files (`settings.json` and `settings.local.json`) —
   every merged copy runs; remove an old one with
@@ -119,24 +109,14 @@ git -C /path/to/repo log -1
   `hooks.events` schema.
 - **Claude Code**: pass `--agent claude` (workspace scope writes
   `.claude/settings.local.json`; user scope writes `~/.claude/settings.json`).
-  Message sources, in order: a complete manual endpoint in `config.json`
-  (`url` + `key` + `model`) with `AUTOCOMMIT_LLM_*` env overrides on top; the
-  session's `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_API_KEY`
-  with the model from `config.json model` / `AUTOCOMMIT_LLM_MODEL` (the session
-  `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` and other alias variables are
-  ignored); and, when no endpoint is configured at all, `claude -p` with the
-  CLI's own login (fixed `haiku`). The hook never reads credential files or the
-  Keychain, and does not use `--bare` (it refuses OAuth). The `ai:` line shows
-  `transport: http|cli` plus the sources checked.
-  The CLI child runs in a temporary cwd; `--settings` disables all hooks and
-  `AUTOCOMMIT_IN_HOOK=1` makes any Stop it fires exit before git work, so a
-  nested commit cannot happen. If an `ai:` attempt says `Not logged in`, run
-  `/login` in Claude Code and let the next turn retry — the commit already
-  succeeded with the file-list placeholder. The CLI already runs on haiku
-  (fixed); if it is
-  still slow, raise `AUTOCOMMIT_AI_TOTAL_MS` (keep it below the hook timeout; the
-  installer's default is 30 s). If nothing commits, check that the project is
-  trusted, no merged settings file sets `disableAllHooks` /
+  AI messages use the same manual endpoint as every other host
+  (`url` + `key` + `model` in `config.json`, with `AUTOCOMMIT_LLM_*` env
+  overrides); the session's `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` /
+  `ANTHROPIC_API_KEY` and model aliases are not read, and the local `claude`
+  CLI is not invoked. The `ai:` line shows `transport: http` plus the URL. If an
+  `ai:` attempt reports a timeout, raise `AUTOCOMMIT_AI_TOTAL_MS` (keep it below
+  the hook timeout; the installer's default is 30 s). If nothing commits, check
+  that the project is trusted, no merged settings file sets `disableAllHooks` /
   `allowManagedHooksOnly` (`status --doctor` reports them), and the registered
   bash path still exists.
 - **Antigravity (`agy`)**: pass `--agent agy` (workspace scope writes
@@ -145,9 +125,8 @@ git -C /path/to/repo log -1
   containing `hooks.json` and passes the agent workspace (`cwd` /
   `workspacePaths`), `continuationActive`, and `transcriptPath` in stdin JSON;
   the `Stop` hook extracts the final `PLANNER_RESPONSE` text from
-  `transcriptPath` and returns `{"decision":"allow"}` on stdout. Because `agy`
-  does not inject a session LLM endpoint or API key into the hook environment,
-  AI commit messages require a manual endpoint in `config.json`
+  `transcriptPath` and returns `{"decision":"allow"}` on stdout. AI commit
+  messages require the manual endpoint in `config.json`
   (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`; without one, commits
   succeed with the `chore: update ...` file-list fallback.
 - **Qoder**: pass `--agent qoder` (workspace scope writes
@@ -155,10 +134,9 @@ git -C /path/to/repo log -1
   Qoder uses the Claude-compatible hook schema and merges all three settings
   files, so the installer checks every merged copy for an existing install.
   The hook environment carries `QODER_PROJECT_DIR` and points `SHELL` at the
-  bundled Git Bash, but injects no session LLM endpoint or API key; AI commit
-  messages require a manual endpoint in `config.json`
-  (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`. Without one, commits
-  succeed with the `chore: update ...` file-list fallback.
+  bundled Git Bash. AI commit messages require the manual endpoint in
+  `config.json` (`--url`/`--key`/`--model`) or `AUTOCOMMIT_LLM_*`. Without one,
+  commits succeed with the `chore: update ...` file-list fallback.
 - **Mixed agents**: the hook scripts detect their host at runtime (env-var
   prefixes), so the same install works under any supported host; `--agent` only
   selects where the hook is registered and in which format.

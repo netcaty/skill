@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ZCode auto-commit message generator, called by auto-commit.sh.
+// Auto-commit message generator, called by auto-commit.sh.
 //
 // stdin  : Stop hook JSON payload; the agent's final reply comes from
 //          last_assistant_message / lastAssistantMessage, or from the last
@@ -10,49 +10,22 @@
 // Out    : SENSITIVE_OUT (staged paths to unstage), AI_STATUS_OUT (JSON record
 //          of how the message was produced; auto-commit.sh embeds it in
 //          last-run.json as "ai").
-// The model id is never inferred from the host session: HTTP providers run only
-// when config.json model / AUTOCOMMIT_LLM_MODEL names one. The session may
-// still provide the endpoint and key. The claude -p fallback instead asks the
-// CLI for its fixed haiku. Details: references/environment.md and
-// references/troubleshooting.md.
+// AI calls use only the manually configured endpoint in config.json /
+// AUTOCOMMIT_LLM_*: url, key and model are all required. The hook reads no
+// host session provider and runs no nested CLI. Details:
+// references/environment.md and references/troubleshooting.md.
 "use strict";
 
-const { spawn } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
 const TYPES = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"];
 
-// The one setting the host never supplies. Shared wording keeps the per-source
-// notes in last-run.json actionable and easy to grep.
-const NO_MODEL_NOTE =
-  "no model configured (set it with config --model <id> or AUTOCOMMIT_LLM_MODEL)";
-
-// claude -p fallback budgets and output caps: a full CLI cold-start needs more
-// time than HTTP, while leaving the 30 s host hook timeout room for git work.
-const CLI_STDOUT_CAP = 1024 * 1024;
-const CLI_STDERR_CAP = 16 * 1024;
-const CLI_ATTEMPT_DEFAULT = 18000;
-const CLI_TOTAL_DEFAULT = 20000;
-const CLI_MIN_RETRY_MS = 6000;
-const CLI_SETTINGS = { disableAllHooks: true };
-
-// Session markers that must not leak into the nested CLI. CLAUDECODE and the
-// entrypoint/session ids can make the CLI think it is running inside another
-// session (some versions refuse that); the rest are parent-session plumbing.
-const CLI_ENV_DROP = [
-  "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT",
-  "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
-  "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_SESSION_ATTENDED",
-  "CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS",
-  "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
-  "CLAUDE_PID", "CLAUDE_EFFORT", "AI_AGENT", "CLAUDE_PROJECT_DIR",
-  "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
-  "CLAUDE_CODE_AUTO_MODE_SERVER", "CLAUDE_CODE_USE_POWERSHELL_TOOL",
-  "ELECTRON_RUN_AS_NODE",
-  "WORKBUDDY_VLM_AUTH_TOKEN", "WORKBUDDY_VLM_CONTEXT"
-];
+// Shared wording keeps the "unavailable" note in last-run.json actionable.
+const NO_ENDPOINT_NOTE =
+  "no manual LLM endpoint configured (need url, key and model: " +
+  "config --url/--key/--model or AUTOCOMMIT_LLM_*)";
 
 // User configuration — <skill-dir>/config.json, read-only here (only
 // scripts/config.cjs writes it). This script ships standalone (the agent asset
@@ -141,8 +114,7 @@ function runtimeSettings() {
   const cfgString = key =>
     typeof data[key] === "string" && data[key].trim() ? data[key].trim() : "";
 
-  // Manual endpoint: env overrides win per key; all three are required, and a
-  // settings-only file must not affect the session provider.
+  // Manual endpoint: env overrides win per key; all three keys are required.
   const url = envString("AUTOCOMMIT_LLM_URL") || cfgString("url");
   const key = envString("AUTOCOMMIT_LLM_KEY") || cfgString("key");
   let models = [];
@@ -153,11 +125,11 @@ function runtimeSettings() {
     models = normalizeModels(data.model);
     if (!models.length) problems.push("config.json model is empty or malformed");
   }
-  const manualIncomplete = !(url && key && models.length) &&
-    !!(data.url !== undefined || data.key !== undefined);
   const manual = url && key && models.length
-    ? { url, key, models, kind: /\/messages(\/?)$/i.test(url) ? "zcode-anthropic" : undefined }
+    ? { url, key, models, kind: /\/messages(\/?)$/i.test(url) ? "anthropic" : undefined }
     : null;
+  const manualIncomplete = !manual &&
+    !!(data.url !== undefined || data.key !== undefined || data.model !== undefined);
 
   const cfgBool = (key, envName) => {
     const envValue = normalizeEnvBoolean(envName);
@@ -192,10 +164,8 @@ function runtimeSettings() {
     problems,
     manual,
     manualIncomplete,
-    models,
     noAi,
     noAiScreen,
-    claudeBin: envString("AUTOCOMMIT_CLAUDE_BIN") || cfgString("claudeBin"),
     aiTimeoutMs: envMs("AUTOCOMMIT_AI_TIMEOUT_MS") ?? cfgMs("aiTimeoutMs"),
     aiTotalMs: envMs("AUTOCOMMIT_AI_TOTAL_MS") ?? cfgMs("aiTotalMs")
   };
@@ -622,94 +592,6 @@ function pushAttempt(attempts, attempt) {
   if (attempts.length < 12) attempts.push(attempt);
 }
 
-// Only config.json model / AUTOCOMMIT_LLM_MODEL feeds HTTP providers. Session
-// model lists (ZCode modelOrder, WorkBuddy/CodeBuddy ids, ANTHROPIC_MODEL) are
-// deliberately not consulted: the session's model may be a reasoning model or
-// a name the endpoint does not serve, so the user picks one explicitly.
-function explicitModels(settings) {
-  const resolved = settings || runtimeSettings();
-  return Array.isArray(resolved.models) ? resolved.models : [];
-}
-
-function loadZcodeProvider(notes, opts) {
-  const disabled = noAiReason(opts && opts.settings);
-  if (disabled) {
-    addNote(notes, "zcode", disabled);
-    return null;
-  }
-  const file = process.env.AUTOCOMMIT_PROVIDER_CONFIG ||
-    process.env.ZCODE_PERSONAL_PROVIDER_CONFIG_FILE ||
-    path.join(os.homedir(), ".zcode", "v2", "provider_config.json");
-  let cfg;
-  try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch {
-    addNote(notes, "zcode", "provider config not readable: " + file);
-    return null;
-  }
-  const rules = cfg && cfg.config && cfg.config.providerConfigRules && cfg.config.providerConfigRules.providerRules;
-  if (!Array.isArray(rules)) {
-    addNote(notes, "zcode", "provider config has no providerRules: " + file);
-    return null;
-  }
-  const apiOf = r => (r && r.config && r.config.api) || {};
-  const usable = r => r && apiOf(r).baseUrl &&
-    (process.env.AUTOCOMMIT_LLM_KEY || (r.config.access && r.config.access.apiKey));
-  const isAnthropic = r => /anthropic-messages/i.test(String(apiOf(r).type || ""));
-  // providerId is user-set and unstable, so it never takes part in selection.
-  const rule = rules.find(usable);
-  if (!rule) {
-    addNote(notes, "zcode", "no rule with baseUrl and access.apiKey in " + file);
-    return null;
-  }
-  const api = apiOf(rule);
-  const key = process.env.AUTOCOMMIT_LLM_KEY || (rule.config.access && rule.config.access.apiKey);
-  const models = explicitModels(opts && opts.settings);
-  if (!models.length) {
-    addNote(notes, "zcode", NO_MODEL_NOTE);
-    return null;
-  }
-
-  const override = process.env.AUTOCOMMIT_LLM_URL;
-  let url;
-  if (override) {
-    url = isAnthropic(rule)
-      ? (/\/messages$/.test(override) ? override : override.replace(/\/+$/, "") + "/v1/messages")
-      : (/\/chat\/completions$/i.test(override) ? override : override.replace(/\/+$/, "") + "/v1/chat/completions");
-  } else if (isAnthropic(rule)) {
-    const base = String(api.baseUrl).replace(/\/+$/, "");
-    url = /\/messages$/.test(base) ? base : base + "/v1/messages";
-  } else {
-    const base = String(api.baseUrl).replace(/\/+$/, "");
-    url = /\/v1$/i.test(base) ? base + "/chat/completions" : base + "/v1/chat/completions";
-  }
-  const anthropic = !override && isAnthropic(rule);
-  return { url, key, models, kind: anthropic ? "zcode-anthropic" : undefined };
-}
-
-// WorkBuddy: the desktop app runs a loopback chat proxy and injects its URL, a
-// per-session bearer token and a session context header into the hook env.
-// The proxy only speaks SSE (non-stream requests are rejected with 11101).
-function loadWorkbuddyProvider(notes, opts) {
-  const url = process.env.WORKBUDDY_VLM_CHAT_URL;
-  const token = process.env.WORKBUDDY_VLM_AUTH_TOKEN;
-  const context = process.env.WORKBUDDY_VLM_CONTEXT;
-  if (!url || !token || !context) {
-    const missing = [
-      ["WORKBUDDY_VLM_CHAT_URL", url],
-      ["WORKBUDDY_VLM_AUTH_TOKEN", token],
-      ["WORKBUDDY_VLM_CONTEXT", context]
-    ].filter(([, value]) => !value).map(([name]) => name);
-    addNote(notes, "workbuddy", missing.join(", ") + " not set");
-    return null;
-  }
-
-  const models = explicitModels(opts && opts.settings);
-  if (!models.length) {
-    addNote(notes, "workbuddy", NO_MODEL_NOTE);
-    return null;
-  }
-  return { kind: "workbuddy", url, token, context, models };
-}
-
 // Windows node cannot stat Git-Bash style /c/... paths, which hand-written
 // payloads sometimes use; real agent payloads send native paths.
 function nativePath(file) {
@@ -721,398 +603,25 @@ function nativePath(file) {
   return out;
 }
 
-// Nothing here runs a subprocess; a missing candidate is just skipped.
-function claudeCandidates(settings) {
-  const win = process.platform === "win32";
-  const out = [];
-  const add = p => { const v = nativePath(p); if (v) out.push(v); };
-  add(process.env.AUTOCOMMIT_CLAUDE_BIN);
-  if (settings) add(settings.claudeBin);
-  add(process.env.CLAUDE_CODE_EXECPATH);
-  const names = win ? ["claude.exe", "claude.cmd", "claude.bat"] : ["claude"];
-  for (const dir of String(process.env.PATH || "").split(win ? ";" : ":")) {
-    if (!dir) continue;
-    const base = nativePath(dir);
-    for (const name of names) add(path.join(base, name));
-  }
-  const home = os.homedir();
-  if (win) {
-    const local = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local");
-    const roaming = process.env.APPDATA || path.join(home, "AppData", "Roaming");
-    add(path.join(home, ".local", "bin", "claude.exe"));
-    add(path.join(local, "Programs", "claude", "claude.exe"));
-    add(path.join(roaming, "npm", "claude.cmd"));
-  } else {
-    add(path.join(home, ".local", "bin", "claude"));
-    add("/usr/local/bin/claude");
-    add("/opt/homebrew/bin/claude");
-  }
-  return out;
-}
-
-function findClaudeCli(settings) {
-  const seen = new Set();
-  for (const file of claudeCandidates(settings)) {
-    const key = process.platform === "win32" ? file.toLowerCase() : file;
-    if (!file || seen.has(key)) continue;
-    seen.add(key);
-    let stat;
-    try { stat = fs.statSync(file); } catch { continue; }
-    if (!stat.isFile()) continue;
-    if (process.platform !== "win32" && !(stat.mode & 0o111)) continue;
-    const ext = path.extname(file).toLowerCase();
-    return {
-      file,
-      // .cmd/.bat shims need cmd.exe; .exe (and POSIX scripts) spawn directly.
-      viaCmdShell: process.platform === "win32" && (ext === ".cmd" || ext === ".bat")
-    };
-  }
-  return null;
-}
-
-// The fallback always asks the CLI for haiku (deliberately not configurable):
-// a commit message is short and structured, and the session's ANTHROPIC_* model
-// ids are often proxy-specific names a first-party endpoint does not know.
-const CLI_MODEL = "haiku";
-
-function loadClaudeCliProvider(notes, settings) {
-  const disabled = noAiReason(settings);
-  if (disabled) {
-    addNote(notes, "claude-cli", disabled);
-    return null;
-  }
-  if (process.env.AUTOCOMMIT_IN_HOOK === "1") {
-    addNote(notes, "claude-cli", "recursion guard AUTOCOMMIT_IN_HOOK=1");
-    return null;
-  }
-  const cli = findClaudeCli(settings);
-  if (!cli) {
-    addNote(notes, "claude-cli",
-      "claude executable not found (AUTOCOMMIT_CLAUDE_BIN / config.json claudeBin / " +
-      "CLAUDE_CODE_EXECPATH / PATH)");
-    return null;
-  }
-  return { kind: "claude-cli", cli, models: [CLI_MODEL] };
-}
-
-// Claude Code: the session's Anthropic endpoint (ANTHROPIC_*), with the same
-// /v1/messages request as the zcode-anthropic path. The endpoint and key may be
-// inherited; the model must still come from config.json / AUTOCOMMIT_LLM_MODEL.
-// With no endpoint at all the caller may allow the claude -p fallback; a base
-// URL without a key is a misconfiguration, not a subscription login, so the CLI
-// must not bypass it.
-function loadClaudeProvider(notes, opts) {
-  const key = process.env.AUTOCOMMIT_LLM_KEY ||
-    process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
-  const base = process.env.AUTOCOMMIT_LLM_URL || process.env.ANTHROPIC_BASE_URL;
-  if (!key || !base) {
-    if (opts && opts.allowCli && !base) {
-      const cli = loadClaudeCliProvider(notes, opts.settings);
-      if (cli) return cli;
-    }
-    const missing = [];
-    if (!base) missing.push("ANTHROPIC_BASE_URL/AUTOCOMMIT_LLM_URL");
-    if (!key) missing.push("ANTHROPIC_AUTH_TOKEN/ANTHROPIC_API_KEY");
-    addNote(notes, "claude", missing.join(" and ") + " not set");
-    return null;
-  }
-  let url;
-  let kind;
-  if (process.env.AUTOCOMMIT_LLM_URL) {
-    url = base;
-    kind = /\/messages(\/?)$/i.test(url) ? "zcode-anthropic" : undefined;
-  } else {
-    url = String(base).replace(/\/+$/, "");
-    url = /\/messages$/.test(url) ? url : url + "/v1/messages";
-    kind = "zcode-anthropic";
-  }
-  const models = explicitModels(opts && opts.settings);
-  if (!models.length) {
-    addNote(notes, "claude", NO_MODEL_NOTE);
-    return null;
-  }
-  return { url, key, models, kind };
-}
-
-// A settings-only file (no endpoint) is silent; a partial endpoint records one
-// diagnostic and falls back.
+// The only model transport: a manually configured endpoint. A settings-only or
+// partial config records one diagnostic; without a complete url+key+model trio
+// no request is made.
 function loadManualProvider(notes, settings) {
   const resolved = settings || runtimeSettings();
-  if (resolved.manual) {
-    return { ...resolved.manual, source: "manual" };
-  }
+  if (resolved.manual) return { ...resolved.manual, source: "manual" };
   for (const problem of resolved.problems) addNote(notes, "manual", problem);
   if (resolved.manualIncomplete) {
     addNote(notes, "manual",
       "config.json has an incomplete manual endpoint (need url, key and model): " +
       resolved.file);
+  } else {
+    addNote(notes, "manual", NO_ENDPOINT_NOTE);
   }
   return null;
 }
-
-// agy and qoder inject no session LLM endpoint or API key, so only a manual
-// endpoint (config.json / AUTOCOMMIT_LLM_*) applies; record the reason instead
-// of falling through to unrelated hosts on the same machine.
-function loadNoSessionProvider(notes, agent) {
-  addNote(notes, agent,
-    agent + " hook env provides no session LLM endpoint or API key; " +
-    "configure config.json (--url/--key/--model) or AUTOCOMMIT_LLM_*");
-  return null;
-}
-
-// CodeBuddy is reported as "codebuddy:<host>"; aliases match on the prefix
-// before the colon.
-const MODEL_SOURCES = {
-  zcode: loadZcodeProvider,
-  workbuddy: loadWorkbuddyProvider,
-  claude: loadClaudeProvider,
-  qoder: notes => loadNoSessionProvider(notes, "qoder"),
-  agy: notes => loadNoSessionProvider(notes, "agy")
-};
-const MODEL_SOURCE_ALIASES = { codebuddy: "workbuddy" };
-const UNKNOWN_SOURCE_ORDER = ["claude", "workbuddy", "zcode"];
 
 function loadProvider(notes, settings) {
-  settings = settings || runtimeSettings();
-  const manual = loadManualProvider(notes, settings);
-  if (manual) return manual;
-  const agent = String(process.env.AUTOCOMMIT_AGENT || "").toLowerCase();
-  const base = agent.split(":")[0];
-  const key = MODEL_SOURCES[agent] ? agent : MODEL_SOURCE_ALIASES[base];
-  if (key && MODEL_SOURCES[key]) {
-    const provider = MODEL_SOURCES[key](notes,
-      { allowCli: key === "claude", settings });
-    return provider ? { ...provider, source: key } : null;
-  }
-  for (const name of UNKNOWN_SOURCE_ORDER) {
-    const provider = MODEL_SOURCES[name](notes, { settings });
-    if (provider) return { ...provider, source: name };
-  }
-  // Last resort: the local CLI may still be logged in even when no session
-  // provider environment is visible.
-  const cli = loadClaudeCliProvider(notes, settings);
-  return cli ? { ...cli, source: "claude" } : null;
-}
-
-// The CLI owns authentication (the hook never reads credentials). --bare is
-// not an option because it refuses OAuth.
-function cliEnv() {
-  const env = { ...process.env };
-  for (const name of CLI_ENV_DROP) delete env[name];
-  for (const name of Object.keys(env)) {
-    // The hook's own knobs (including AUTOCOMMIT_LLM_KEY) mean nothing to the
-    // CLI and must not leak into a child that may run tools.
-    if (/^AUTOCOMMIT_/i.test(name)) delete env[name];
-  }
-  env.AUTOCOMMIT_IN_HOOK = "1";
-  return env;
-}
-
-function killCliTree(child) {
-  if (!child || child.exitCode !== null) return;
-  if (process.platform === "win32") {
-    try {
-      const taskkill = path.join(process.env.SystemRoot || "C:\\Windows",
-        "System32", "taskkill.exe");
-      // /T kills the whole tree. Do not kill the wrapper ourselves first: with
-      // a .cmd shim the wrapper is cmd.exe, and destroying it before taskkill
-      // runs would orphan the real CLI.
-      const killer = spawn(taskkill, ["/pid", String(child.pid), "/T", "/F"],
-        { windowsHide: true, stdio: "ignore" });
-      killer.on("error", () => { try { child.kill(); } catch {} });
-      if (killer.unref) killer.unref();
-    } catch {
-      try { child.kill(); } catch {}
-    }
-    return;
-  }
-  try { process.kill(-child.pid, "SIGTERM"); } catch {
-    try { child.kill(); } catch {}
-  }
-  const timer = setTimeout(() => {
-    try { process.kill(-child.pid, "SIGKILL"); } catch {}
-  }, 1500);
-  if (timer.unref) timer.unref();
-}
-
-// Flags by compatibility tier: newer options first, then a plain `-p` run.
-// The prompt itself always travels on stdin so it never hits the Windows
-// command-line limit and never appears in a process list.
-function cliArgs(tier, model, settingsPath) {
-  const args = ["-p"];
-  if (tier <= 2) {
-    args.push("--output-format", "json");
-    if (settingsPath) args.push("--settings", settingsPath);
-  }
-  if (tier === 1) {
-    args.push("--strict-mcp-config", "--tools", "", "--no-session-persistence");
-  }
-  if (model) args.push("--model", model);
-  return args;
-}
-
-// CommandLineToArgvW-compatible quoting for the cmd.exe path. `shell: true`
-// would concatenate the arguments unescaped (deprecated by node), and the
-// settings path can contain spaces; an empty argument (--tools "") must survive
-// as an empty argument too.
-function winQuote(arg) {
-  const s = String(arg);
-  if (s === "") return '""';
-  if (!/[\s"&|<>^()%!]/.test(s)) return s;
-  const quoted = s.replace(/(\\*)"/g, "$1$1\\\"").replace(/(\\+)$/, "$1$1");
-  return '"' + quoted + '"';
-}
-
-function spawnCli(cli, args, spawnOpts) {
-  if (!cli.viaCmdShell) return spawn(cli.file, args, spawnOpts);
-  const inner = [winQuote(cli.file), ...args.map(winQuote)].join(" ");
-  // /s strips the outer pair so an executable path with spaces stays quoted.
-  return spawn(process.env.ComSpec || "cmd.exe",
-    ["/d", "/s", "/c", '"' + inner + '"'],
-    { ...spawnOpts, windowsVerbatimArguments: true });
-}
-
-function runClaudeCli(cli, input, opts) {
-  return new Promise(resolve => {
-    const timeoutMs = Math.max(1000, Number(opts && opts.timeoutMs) || CLI_ATTEMPT_DEFAULT);
-    const args = cliArgs(opts && opts.tier, opts && opts.model, opts && opts.settingsPath);
-    const spawnOpts = {
-      // A neutral cwd keeps the child away from the project's CLAUDE.md and
-      // file tools; it has no business reading the repository.
-      cwd: os.tmpdir(),
-      env: cliEnv(),
-      windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"],
-      detached: process.platform !== "win32"
-    };
-    let child;
-    try {
-      child = spawnCli(cli, args, spawnOpts);
-    } catch (error) {
-      resolve({ code: null, error, stdout: "", stderr: "", timedOut: false, overflow: false });
-      return;
-    }
-    const outDecoder = new TextDecoder("utf-8");
-    const errDecoder = new TextDecoder("utf-8");
-    let stdout = "";
-    let stderr = "";
-    let outBytes = 0;
-    let errBytes = 0;
-    let timedOut = false;
-    let overflow = false;
-    let finished = false;
-    let timer = null;
-    let watchdog = null;
-    const done = result => {
-      if (finished) return;
-      finished = true;
-      if (timer) clearTimeout(timer);
-      if (watchdog) clearTimeout(watchdog);
-      // Release the pipes as well: a grandchild killed on timeout can outlive
-      // the wrapper and keep this process alive through inherited handles.
-      for (const stream of [child.stdin, child.stdout, child.stderr]) {
-        try { if (stream) stream.destroy(); } catch {}
-      }
-      try { child.unref(); } catch {}
-      resolve(result);
-    };
-    const stop = () => { try { killCliTree(child); } catch {} };
-    timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
-    // A shell wrapper can outlive its child or lose the close event; resolve
-    // anyway so the helper never hangs past its budget.
-    watchdog = setTimeout(() => {
-      stop();
-      done({ code: null, stdout, stderr, timedOut, overflow, watchdog: true });
-    }, timeoutMs + 3000);
-    if (timer.unref) timer.unref();
-    if (watchdog.unref) watchdog.unref();
-    child.stdout.on("data", buf => {
-      if (finished) return;
-      outBytes += buf.length;
-      if (outBytes > CLI_STDOUT_CAP) {
-        overflow = true;
-        stop();
-        return;
-      }
-      stdout += outDecoder.decode(buf, { stream: true });
-    });
-    child.stderr.on("data", buf => {
-      if (finished || errBytes > CLI_STDERR_CAP) return;
-      errBytes += buf.length;
-      stderr += errDecoder.decode(buf, { stream: true });
-      if (stderr.length > CLI_STDERR_CAP) stderr = Array.from(stderr).slice(0, CLI_STDERR_CAP).join("");
-    });
-    child.on("error", error => {
-      stop();
-      done({ code: null, error, stdout, stderr, timedOut, overflow });
-    });
-    child.on("close", (code, signal) => {
-      done({ code, signal, stdout, stderr, timedOut, overflow });
-    });
-    try {
-      child.stdin.on("error", () => {});
-      child.stdin.end(String(input || ""), "utf8");
-    } catch {}
-  });
-}
-
-function parseCliEnvelope(stdout) {
-  const s = String(stdout || "").trim();
-  if (!s) return null;
-  try { return JSON.parse(s); } catch {}
-  // Diagnostics (for example an unrecognized-model warning) can share stdout
-  // with the envelope. Scan backwards for a line that is the result object.
-  const lines = s.split(/\r?\n/);
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim();
-    if (!line.startsWith("{")) continue;
-    try {
-      const obj = JSON.parse(line);
-      if (obj && (obj.type === "result" || obj.result !== undefined || obj.is_error !== undefined)) {
-        return obj;
-      }
-    } catch {}
-  }
-  // Pretty-printed JSON with surrounding noise.
-  const a = s.indexOf("{");
-  const b = s.lastIndexOf("}");
-  if (a >= 0 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch {} }
-  return null;
-}
-
-function cliFailure(res, timeoutMs) {
-  if (res.timedOut) return "timeout after " + timeoutMs + " ms";
-  if (res.overflow) return "output exceeded 1 MB";
-  if (res.error) {
-    return clip((res.error && (res.error.message || res.error.code)) || res.error, 200);
-  }
-  const bits = [];
-  if (typeof res.code === "number") bits.push("exit " + res.code);
-  const detail = clip(res.stderr, 200);
-  if (detail) bits.push(detail);
-  return bits.join(": ") || "claude -p failed";
-}
-
-function cliEnvelopeError(env, res) {
-  const bits = [];
-  if (typeof env.subtype === "string") bits.push(env.subtype);
-  if (Array.isArray(env.errors)) {
-    for (const item of env.errors) {
-      if (item && typeof item === "object") bits.push(item.message || item.error || item.type);
-      else if (item) bits.push(item);
-    }
-  }
-  if (!bits.length && typeof env.error === "string") bits.push(env.error);
-  if (!bits.length) bits.push(res.stderr);
-  return clip(bits.filter(Boolean).join(": ") || "claude -p reported an error", 200);
-}
-
-// Only a CLI that does not recognize a flag is retried with a simpler argument
-// set; an auth failure or timeout would just burn the remaining budget.
-function cliFlagRejected(res) {
-  return !res.timedOut && !res.overflow && !res.error &&
-    /(unknown (option|flag|argument)|invalid option|unrecognized (option|argument)|unexpected argument)/i
-      .test(String(res.stderr || ""));
+  return loadManualProvider(notes, settings);
 }
 
 // A bounded file list for prompts; the whitelist that validates the model's
@@ -1142,8 +651,6 @@ function buildMessagePrompt(text) {
   if (files.length) prompt.push("", "CHANGED_FILES（本轮暂存的文件路径）:", files.join("\n"));
   prompt.push("", "AGENT_FINAL_MESSAGE:", "<<<", clipped, ">>>");
   return {
-    // The role line rides in the user message, not --system-prompt: replacing
-    // Claude Code's default system prompt can break subscription OAuth.
     systemText: "你是 git 提交信息生成器，只输出 JSON 对象。",
     userText: prompt.join("\n")
   };
@@ -1175,100 +682,15 @@ function buildScreenPrompt() {
   };
 }
 
-// Never writes status or sensitive output: the caller owns both.
-async function runCliModels(provider, promptText, opts, accept) {
-  const deadline = opts.deadline;
-  const attempts = [];
-  let budgetStopped = false;
-  let settingsDir = "";
-  try {
-    settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-commit-cli-"));
-    fs.writeFileSync(path.join(settingsDir, "settings.json"),
-      JSON.stringify(CLI_SETTINGS), "utf8");
-  } catch {
-    // Without the settings layer the recursion sentinel and git lock still
-    // hold; record nothing secret and carry on.
-    settingsDir = "";
-  }
-  const settingsPath = settingsDir ? path.join(settingsDir, "settings.json") : "";
-  try {
-    for (const model of provider.models) {
-      const budget = deadline - Date.now();
-      if (budget < 1000) { budgetStopped = true; break; }
-      const attempt = { model };
-      const attemptStart = Date.now();
-      for (const tier of [1, 2, 3]) {
-        const left = deadline - Date.now();
-        if (left < 1000) { budgetStopped = true; break; }
-        if (tier > 1 && left < CLI_MIN_RETRY_MS) break;
-        const timeoutMs = Math.min(opts.perAttemptMs, left);
-        const res = await runClaudeCli(provider.cli, promptText,
-          { model, settingsPath, tier, timeoutMs });
-        let retryTier = false;
-        if (typeof res.code === "number") attempt.code = res.code;
-        if (res.timedOut) {
-          attempt.error = "timeout after " + timeoutMs + " ms";
-        } else if (res.overflow) {
-          attempt.error = "output exceeded 1 MB";
-        } else if (res.error) {
-          attempt.error = cliFailure(res, timeoutMs);
-        } else {
-          const envelope = parseCliEnvelope(res.stdout);
-          const failed = envelope && typeof envelope === "object" &&
-            (envelope.is_error === true ||
-              (typeof envelope.subtype === "string" && envelope.subtype !== "success"));
-          if (failed) {
-            attempt.error = cliEnvelopeError(envelope, res);
-          } else if (typeof res.code === "number" && res.code !== 0) {
-            attempt.error = cliFailure(res, timeoutMs);
-          } else {
-            let raw = null;
-            const result = envelope && envelope.result;
-            if (result && typeof result === "object") {
-              raw = result;
-            } else {
-              const content = typeof result === "string" ? result : res.stdout;
-              raw = parseModelJson(content);
-            }
-            const value = accept(raw);
-            if (value) {
-              delete attempt.code;
-              attempt.ms = Date.now() - attemptStart;
-              pushAttempt(attempts, attempt);
-              return { value, model, attempts };
-            }
-            attempt.error = opts.unusable;
-          }
-        }
-        retryTier = cliFlagRejected(res);
-        if (!retryTier) break;
-      }
-      attempt.ms = Date.now() - attemptStart;
-      pushAttempt(attempts, attempt);
-    }
-  } finally {
-    if (settingsDir) {
-      try { fs.rmSync(settingsDir, { recursive: true, force: true }); } catch {}
-    }
-  }
-  return { value: null, model: "", attempts, budgetStopped };
-}
-
 // Never throws: a failure comes back as { error } so the caller can record it per attempt.
 async function httpCall(provider, model, prompt, opts, signal) {
-  const streaming = provider.kind === "workbuddy";
-  const anthropic = provider.kind === "zcode-anthropic";
+  const anthropic = provider.kind === "anthropic";
   const messages = [
     { role: "system", content: prompt.systemText },
     { role: "user", content: prompt.userText }
   ];
   const headers = { "Content-Type": "application/json" };
-  if (streaming) {
-    headers["Authorization"] = "Bearer " + provider.token;
-    // The proxy resolves its session from this header; a plain Bearer
-    // token alone is answered with 401 unauthorized.
-    headers["x-workbuddy-mcp-context"] = provider.context;
-  } else if (anthropic) {
+  if (anthropic) {
     // Anthropic Messages API; Bearer is sent alongside x-api-key because
     // local proxies differ in which one they check.
     headers["x-api-key"] = provider.key;
@@ -1294,8 +716,7 @@ async function httpCall(provider, model, prompt, opts, signal) {
         model: model,
         messages,
         temperature: 0.2,
-        max_tokens: opts.maxTokens,
-        stream: streaming
+        max_tokens: opts.maxTokens
       };
   try {
     const res = await fetch(provider.url, {
@@ -1305,14 +726,12 @@ async function httpCall(provider, model, prompt, opts, signal) {
       signal
     });
     if (!res.ok) return { error: await httpErrorDetail(res) };
-    const content = streaming
-      ? await readSseText(res)
-      : anthropic
-        ? ((data => Array.isArray(data && data.content)
-            ? data.content.filter(b => b && b.type === "text" && typeof b.text === "string").map(b => b.text).join("")
-            : "")(await res.json()))
-        : ((data => data && data.choices && data.choices[0] &&
-            data.choices[0].message && data.choices[0].message.content)(await res.json()));
+    const content = anthropic
+      ? ((data => Array.isArray(data && data.content)
+          ? data.content.filter(b => b && b.type === "text" && typeof b.text === "string").map(b => b.text).join("")
+          : "")(await res.json()))
+      : ((data => data && data.choices && data.choices[0] &&
+          data.choices[0].message && data.choices[0].message.content)(await res.json()));
     if (typeof content !== "string" || !content.trim()) return { error: "empty response" };
     return { content };
   } catch (err) {
@@ -1357,38 +776,6 @@ async function runHttpModels(provider, prompt, opts, accept) {
   return { value: null, model: "", attempts, budgetStopped };
 }
 
-// Concatenate delta.content out of an SSE response. The proxy interleaves
-// heartbeat comments and usage-only chunks; reasoning models put their thinking
-// in delta.reasoning_content, which is deliberately ignored.
-async function readSseText(res) {
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  let out = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, nl).replace(/\r$/, "");
-      buf = buf.slice(nl + 1);
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
-      let chunk;
-      try { chunk = JSON.parse(data); } catch { continue; }
-      const choice = chunk && chunk.choices && chunk.choices[0];
-      const delta = choice && choice.delta;
-      if (delta && typeof delta.content === "string") out += delta.content;
-      const msg = choice && choice.message;
-      if (msg && typeof msg.content === "string" && !delta) out += msg.content;
-    }
-  }
-  return out;
-}
-
 function parseModelJson(content) {
   let s = String(content).trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
   const a = s.indexOf("{");
@@ -1423,13 +810,11 @@ function validate(obj, fallback) {
   return { type, subject, body };
 }
 
-// Per-task model budget: env > config.json > transport default. Each task
-// gets the full budget; the two tasks run concurrently, so wall-clock is ~1x.
-function modelBudget(isCli, started, maxTokens, unusable, settings) {
-  const perAttemptMs = (settings && settings.aiTimeoutMs) ||
-    (isCli ? CLI_ATTEMPT_DEFAULT : 8000);
-  const totalMs = (settings && settings.aiTotalMs) ||
-    (isCli ? CLI_TOTAL_DEFAULT : 13000);
+// Per-task model budget: env > config.json > HTTP default. Each task gets the
+// full budget; the two tasks run concurrently, so wall-clock is ~1x.
+function modelBudget(started, maxTokens, unusable, settings) {
+  const perAttemptMs = (settings && settings.aiTimeoutMs) || 8000;
+  const totalMs = (settings && settings.aiTotalMs) || 13000;
   return {
     perAttemptMs, totalMs, started, maxTokens, unusable,
     deadline: started + totalMs
@@ -1439,14 +824,10 @@ function modelBudget(isCli, started, maxTokens, unusable, settings) {
 function modelFailureReason(run) {
   return run.budgetStopped
     ? "total time budget exhausted (AUTOCOMMIT_AI_TOTAL_MS)"
-    : run.attempts.length ? "every model attempt failed" : "no model configured";
+    : "every model attempt failed";
 }
 
 function runPrompt(provider, prompt, opts, accept) {
-  if (provider.kind === "claude-cli") {
-    return runCliModels(provider,
-      prompt.systemText + "\n\n" + prompt.userText, opts, accept);
-  }
   return runHttpModels(provider, prompt, opts, accept);
 }
 
@@ -1467,23 +848,22 @@ async function aiDraft(text, settings) {
   if (!provider) {
     writeAiStatus({
       status: "unavailable",
-      reason: "no model provider configured",
+      reason: "no manual LLM endpoint configured",
       agent: String(process.env.AUTOCOMMIT_AGENT || "unknown"),
       checked: notes
     });
     return null;
   }
 
-  const isCli = provider.kind === "claude-cli";
   const started = Date.now();
-  const opts = modelBudget(isCli, started, 600,
+  const opts = modelBudget(started, 600,
     "response was not usable commit JSON", settings);
   const run = await runPrompt(provider, buildMessagePrompt(text), opts,
     raw => validate(raw, { type: "chore" }));
   const base = {
     source: provider.source,
-    transport: isCli ? "cli" : "http",
-    ...(isCli ? {} : { url: safeUrl(provider.url) })
+    transport: "http",
+    url: safeUrl(provider.url)
   };
   if (run.value) {
     writeAiStatus({
@@ -1521,16 +901,15 @@ async function aiScreen(settings) {
     if (!provider) {
       recordSensitive(null, {
         status: "unavailable",
-        reason: "no model provider configured"
+        reason: "no manual LLM endpoint configured"
       });
       return;
     }
-    const isCli = provider.kind === "claude-cli";
-    const opts = modelBudget(isCli, started, 200,
+    const opts = modelBudget(started, 200,
       "response was not usable screening JSON", settings);
     const run = await runPrompt(provider, buildScreenPrompt(), opts,
       raw => (raw && Array.isArray(raw.sensitiveFiles) ? collectSensitive(raw) : null));
-    const base = { transport: isCli ? "cli" : "http", ms: Date.now() - started };
+    const base = { transport: "http", ms: Date.now() - started };
     if (run.value) {
       recordSensitive(run.value, { status: "ok", model: run.model, ...base });
     } else {
