@@ -37,11 +37,12 @@ function parseArgs(argv) {
   if (opts.show && writes) {
     throw new Error("--show cannot be combined with write options");
   }
-  if ((opts.url || opts.key || opts.model) && (!opts.url || !opts.key)) {
-    throw new Error("--url and --key are required together (or use --set/--show/--clear)");
+  if ((opts.url || opts.key) && (!opts.url || !opts.key)) {
+    throw new Error("--url and --key are required together " +
+      "(or use --model alone to reuse the host endpoint)");
   }
   if (!opts.clear && !opts.show && !opts.help && !writes) {
-    throw new Error("nothing to do (use --url/--set/--unset, --show or --clear)");
+    throw new Error("nothing to do (use --model/--url/--set/--unset, --show or --clear)");
   }
   return opts;
 }
@@ -84,16 +85,18 @@ function save(opts) {
   checkUnsets(opts.unsets);
 
   if (opts.url || opts.key || opts.model) {
-    const url = String(opts.url).trim();
-    const key = String(opts.key).trim();
-    if (!url || !key) throw new Error("--url and --key must not be empty");
-    data.url = url;
-    data.key = key;
+    if (opts.url || opts.key) {
+      const url = String(opts.url).trim();
+      const key = String(opts.key).trim();
+      if (!url || !key) throw new Error("--url and --key must not be empty");
+      data.url = url;
+      data.key = key;
+    }
     const models = lib.normalizeModels(opts.model);
     if (models.length) data.model = models;
     else if (opts.model) throw new Error("--model must not be empty");
     else if (data.model === undefined) {
-      warnings.push("no --model given; the provider must accept a default model");
+      warnings.push("no --model given; AI commit messages stay disabled until a model is configured");
     }
   }
 
@@ -106,11 +109,11 @@ function save(opts) {
   }
   data.savedAt = new Date().toISOString();
 
-  const partial = (data.url || data.key || data.model) &&
+  const partial = (data.url || data.key) &&
     !(data.url && data.key && lib.normalizeModels(data.model).length);
   if (partial) {
     warnings.push("incomplete manual endpoint (need url, key and model); " +
-      "the session provider will be used");
+      "AI commit messages stay disabled until a model is configured");
   }
 
   lib.writeUserConfig(data);
@@ -140,17 +143,17 @@ function show(opts) {
   const endpointLine = (key, valueOverride) => {
     const item = info.effective[key];
     const value = valueOverride !== undefined ? valueOverride : item.value;
-    line(key, value === "" ? "(none)" : value, item.source);
+    const shown = value === ""
+      ? (item.source === "session" ? "(session provider)" : "(none)")
+      : value;
+    line(key, shown, item.source);
   };
-  if (!info.manual) {
-    line("url", "(session provider)", "session");
-    line("key", "(session provider)", "session");
-    line("model", "(session provider)", "session");
-  } else {
-    endpointLine("url");
-    endpointLine("key", lib.maskSecret(info.effective.key.value));
-    endpointLine("model", info.effective.model.value.join(", ") || "(none)");
-  }
+  endpointLine("url");
+  endpointLine("key", lib.maskSecret(info.effective.key.value));
+  const modelItem = info.effective.model;
+  line("model",
+    modelItem.value.length ? modelItem.value.join(", ") : "(not configured)",
+    modelItem.source);
   line("noAi", String(info.effective.noAi.value), info.effective.noAi.source);
   line("noAiScreen", String(info.effective.noAiScreen.value),
     info.effective.noAiScreen.source);
@@ -177,11 +180,12 @@ function main() {
       "Manage ~/.agents/skills/auto-commit-hook/config.json. The hook only reads",
       "this file; environment variables outrank it per key.",
       "",
-      "Manual LLM endpoint (all three together):",
-      "  --url <llm-url>        full endpoint URL, anthropic (/v1/messages) or",
-      "                         openai (/v1/chat/completions) style",
-      "  --key <api-key>        API key (stored in config.json, chmod 600 on unix)",
-      "  --model <id[,id...]>   candidate model id(s), tried in order",
+      "LLM configuration:",
+      "  --model <id[,id...]>   model id(s) for AI commit messages, tried in order;",
+      "                         required for AI messages, no session model is used",
+      "  --url <llm-url>        optional endpoint override (with --key); without it",
+      "                         the host session endpoint is used when available",
+      "  --key <api-key>        endpoint key (stored in config.json, chmod 600 on unix)",
       "",
       "Runtime settings (file only; never pass a key through --set):",
       "  --set key=value        one of: noAi, noAiScreen, claudeBin, aiTimeoutMs,",
@@ -199,7 +203,7 @@ function main() {
     if (fs.existsSync(file)) {
       fs.rmSync(file);
       console.log(opts.json ? JSON.stringify({ file, cleared: true })
-        : "Cleared " + file + " (host session provider will be used).");
+        : "Cleared " + file + " (AI commit messages need a model configured again).");
     } else {
       console.log(opts.json ? JSON.stringify({ file, cleared: false })
         : "No config to clear (" + file + ").");

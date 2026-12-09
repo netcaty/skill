@@ -252,7 +252,9 @@ test("direct HTTP credentials win over the CLI", async () => {
     FAKE_TRACE: trace,
     ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
     ANTHROPIC_AUTH_TOKEN: "test-token",
-    ANTHROPIC_MODEL: "test-model"
+    // The session model alias must not be used; only the explicit model may.
+    ANTHROPIC_MODEL: "session-model",
+    AUTOCOMMIT_LLM_MODEL: "test-model"
   });
 
   const res = await runHelper(env,
@@ -261,8 +263,32 @@ test("direct HTTP credentials win over the CLI", async () => {
   assert.strictEqual(res.code, 0, res.stderr);
   const status = readStatus(dir);
   assert.strictEqual(status.transport, "http");
+  assert.strictEqual(status.attempts[0].model, "test-model");
   assert.ok(!fs.existsSync(trace) && !fs.existsSync(trace + ".screen"),
     "the CLI must not run when an endpoint is configured");
+});
+
+test("an endpoint without an explicit model does not select a session model", async () => {
+  const dir = tmp();
+  const trace = path.join(dir, "trace.json");
+  const env = cliCase(dir, {
+    FAKE_MODE: "ok",
+    FAKE_TRACE: trace,
+    ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+    ANTHROPIC_AUTH_TOKEN: "test-token",
+    ANTHROPIC_MODEL: "session-model"
+  });
+
+  const res = await runHelper(env,
+    JSON.stringify({ last_assistant_message: "修复了问题" }));
+
+  assert.strictEqual(res.code, 0, res.stderr);
+  assert.strictEqual(res.stdout, "");
+  const status = readStatus(dir);
+  assert.strictEqual(status.status, "unavailable");
+  assert.match(JSON.stringify(status.checked), /no model configured/);
+  assert.ok(!fs.existsSync(trace) && !fs.existsSync(trace + ".screen"),
+    "an endpoint without an explicit model must not fall through to the CLI");
 });
 
 test("saved config.json outranks the CLI fallback", async () => {

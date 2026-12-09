@@ -84,19 +84,24 @@ git -C /path/to/repo log -1
   `git config --global --add safe.directory <repo>`
 - **Generic or subject-only message**: no model produced a usable draft, so the
   message is the deterministic file list (`chore: update a.txt, b.txt and N
-  more files`), or the helper did not run.
+  more files`), or the helper did not run. The commonest cause is no explicit
+  model: check `config --show` for a `model` line other than `(not configured)`
+  and set one with `config --model <id>` (or `AUTOCOMMIT_LLM_MODEL`); the
+  session's own model is never reused.
   `status` prints an `ai:` line: `disabled` for the message means
   `AUTOCOMMIT_NO_AI=1` / `noAi` (both model calls off); a `disabled` screen
   alone can also come from `AUTOCOMMIT_NO_AI_SCREEN` / `noAiScreen`.
   `skipped` means the Stop payload had no final message, `unavailable` lists
   every provider source checked and why it was empty, and `error` lists each
   model's HTTP/network/timeout failure. `last-run.json` has the same object
-  under `ai`. For the ZCode source, also check the provider config
-  (`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`, default `~/.zcode/v2/provider_config.json`):
-  the first rule with a `baseUrl` and an `access.apiKey` wins (`providerId` is
-  user-set and never used for selection); its `api.type` decides request style and
-  auth (`anthropic-messages` and `openai-chat-completions` both supported), and
-  models are tried in the rule's `modelOrder` order.
+  under `ai`. For the ZCode source, the provider config
+  (`ZCODE_PERSONAL_PROVIDER_CONFIG_FILE`, default `~/.zcode/v2/provider_config.json`)
+  supplies only the endpoint and key: the first rule with a `baseUrl` and an
+  `access.apiKey` wins (`providerId` is user-set and never used for selection);
+  its `api.type` decides request style and auth (`anthropic-messages` and
+  `openai-chat-completions` both supported). Its `modelOrder` is ignored —
+  `no model configured` in `checked` means `config.json model` /
+  `AUTOCOMMIT_LLM_MODEL` is still unset.
   On Claude Code the `checked` list may also say
   `claude-cli: claude executable not found...`; an `error` attempt from that
   fallback shows `Not logged in`, `exit N` or `timeout after ... ms`.
@@ -117,10 +122,10 @@ git -C /path/to/repo log -1
   Message sources, in order: a complete manual endpoint in `config.json`
   (`url` + `key` + `model`) with `AUTOCOMMIT_LLM_*` env overrides on top; the
   session's `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN`/`ANTHROPIC_API_KEY`
-  (models from `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`,
-  `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL`, then
-  `CLAUDE_CODE_MODEL_CAPABILITIES`); and, when neither is usable, `claude -p`
-  with the CLI's own login. The hook never reads credential files or the
+  with the model from `config.json model` / `AUTOCOMMIT_LLM_MODEL` (the session
+  `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` and other alias variables are
+  ignored); and, when no endpoint is configured at all, `claude -p` with the
+  CLI's own login (fixed `haiku`). The hook never reads credential files or the
   Keychain, and does not use `--bare` (it refuses OAuth). The `ai:` line shows
   `transport: http|cli` plus the sources checked.
   The CLI child runs in a temporary cwd; `--settings` disables all hooks and

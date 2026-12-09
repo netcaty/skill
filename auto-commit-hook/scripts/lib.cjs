@@ -1071,14 +1071,14 @@ function effectiveConfig() {
     else warnings.push("config.json model is empty or malformed");
   }
   const manual = !!(url.value && key.value && model.value.length);
-  if (!manual && (url.value || key.value || model.value.length)) {
-    warnings.push("config.json has an incomplete manual endpoint (need url, key and model); " +
-      "the session provider is used");
+  if (!manual && (url.value || key.value)) {
+    warnings.push("manual endpoint is incomplete (need url, key and model); " +
+      "AI commit messages need an explicit model (--model or AUTOCOMMIT_LLM_MODEL)");
   }
   if (!manual) {
     if (!url.source) url.source = "session";
     if (!key.source) key.source = "session";
-    if (!model.source) model.source = "session";
+    if (!model.source) model.source = "unset";
   }
 
   const pickBool = (envName, cfgKey) => {

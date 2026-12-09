@@ -81,6 +81,41 @@ test("saving creates config.json and --show masks the key", () => {
   }
 });
 
+test("--model alone configures a model for the session endpoint", () => {
+  const dir = tmp();
+  const save = run(dir, ["--model", "explicit/model"]);
+  assert.strictEqual(save.status, 0, save.stderr);
+  const data = readConfig(dir);
+  assert.deepStrictEqual(data.model, ["explicit/model"]);
+  assert.ok(!("url" in data) && !("key" in data));
+
+  const show = run(dir, ["--show"]);
+  assert.strictEqual(show.status, 0, show.stderr);
+  assert.match(show.stdout, /url\s+: \(session provider\)/);
+  assert.match(show.stdout, /model\s+: explicit\/model\s+\[config\]/);
+
+  const json = JSON.parse(run(dir, ["--show", "--json"]).stdout);
+  assert.deepStrictEqual(json.effective.model.value, ["explicit/model"]);
+  assert.strictEqual(json.effective.model.source, "config");
+  assert.strictEqual(json.effective.url.source, "session");
+  assert.strictEqual(json.effective.key.source, "session");
+});
+
+test("--url/--key without a model warns that AI stays disabled", () => {
+  const dir = tmp();
+  const res = run(dir, ["--url", "https://example.com/v1/messages", "--key", "k"]);
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /no --model given/);
+  assert.match(res.stdout, /stay disabled/);
+});
+
+test("an unconfigured model is shown as not configured", () => {
+  const dir = tmp();
+  const show = run(dir, ["--show"]);
+  assert.strictEqual(show.status, 0, show.stderr);
+  assert.match(show.stdout, /model\s+: \(not configured\)\s+\[unset\]/);
+});
+
 test("saving merges existing and unknown keys", () => {
   const dir = tmp();
   fs.writeFileSync(configPath(dir), JSON.stringify({

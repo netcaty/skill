@@ -63,11 +63,15 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
 
 ## Hook config
 
-By default, commit messages use the host's session provider (or the local
-`claude` CLI login on Claude Code when no endpoint is configured).
-Antigravity and Qoder inject no session endpoint, so AI messages there need
-a manual endpoint configured below.
-`<skill-dir>/config.json` stores optional overrides — see
+Commit messages need an explicitly configured model: set it with
+`config --model <id>` (or `AUTOCOMMIT_LLM_MODEL`). The hook deliberately does
+not reuse the session's model, so without one it writes the deterministic
+`chore: update ...` file list. The endpoint and key may still come from the
+host session (ZCode provider config, WorkBuddy's loopback proxy, Claude Code's
+`ANTHROPIC_*`); Antigravity, Qoder and hosts without a session endpoint need
+the full manual trio (`--url`/`--key`/`--model`). On Claude Code the local
+`claude` CLI login remains a last-resort fallback (fixed `haiku`).
+`<skill-dir>/config.json` stores these settings — see
 [environment](references/environment.md) for keys and priority.
 
 **Never ask or allow the user to hand-edit `config.json`**; `run.sh config` is
@@ -75,19 +79,22 @@ its sole writer.
 
 ```bash
 bash <skill-dir>/scripts/run.sh config --show
+bash <skill-dir>/scripts/run.sh config --model <id>[,<id>...]
 bash <skill-dir>/scripts/run.sh config --set <key>=<value>
 bash <skill-dir>/scripts/run.sh config --unset <key>
 bash <skill-dir>/scripts/run.sh config --clear
 ```
 
-- Run `--show`, `--set` (`noAi`, `noAiScreen`, `claudeBin`, `aiTimeoutMs`,
-  `aiTotalMs`, `sourceDir`), `--unset`, and `--clear` yourself.
+- Run `--show`, `--model` (when the user names a model), `--set` (`noAi`,
+  `noAiScreen`, `claudeBin`, `aiTimeoutMs`, `aiTotalMs`, `sourceDir`),
+  `--unset`, and `--clear` yourself.
 - **Secret hygiene**: never ask for, accept, print, reconstruct, or pass an API
-  key in chat or in commands you run. If the user needs a manual endpoint
-  (`url`/`key`/`model`), tell them to set `AUTOCOMMIT_LLM_*` env vars or run
-  `bash <skill-dir>/scripts/run.sh config --url <url> --key <key> --model <models>`
+  key in chat or in commands you run. If the user needs to override the
+  endpoint, tell them to set `AUTOCOMMIT_LLM_*` env vars or run
+  `bash <skill-dir>/scripts/run.sh config --url <url> --key <key> [--model <models>]`
   outside chat. Note that a saved manual endpoint outranks the session
-  provider, while env vars still win per key.
+  endpoint, while env vars still win per key; without `model`, AI messages stay
+  disabled.
 
 ## Reporting & safety
 

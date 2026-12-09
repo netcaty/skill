@@ -10,8 +10,11 @@
 // Out    : SENSITIVE_OUT (staged paths to unstage), AI_STATUS_OUT (JSON record
 //          of how the message was produced; auto-commit.sh embeds it in
 //          last-run.json as "ai").
-// Model sources, config.json and the AUTOCOMMIT_* / session variables are
-// documented in references/environment.md and references/troubleshooting.md.
+// The model id is never inferred from the host session: HTTP providers run only
+// when config.json model / AUTOCOMMIT_LLM_MODEL names one. The session may
+// still provide the endpoint and key. The claude -p fallback instead asks the
+// CLI for its fixed haiku. Details: references/environment.md and
+// references/troubleshooting.md.
 "use strict";
 
 const { spawn } = require("child_process");
@@ -20,6 +23,11 @@ const os = require("os");
 const path = require("path");
 
 const TYPES = ["build", "chore", "ci", "docs", "feat", "fix", "perf", "refactor", "revert", "style", "test"];
+
+// The one setting the host never supplies. Shared wording keeps the per-source
+// notes in last-run.json actionable and easy to grep.
+const NO_MODEL_NOTE =
+  "no model configured (set it with config --model <id> or AUTOCOMMIT_LLM_MODEL)";
 
 // claude -p fallback budgets and output caps: a full CLI cold-start needs more
 // time than HTTP, while leaving the 30 s host hook timeout room for git work.
@@ -146,7 +154,7 @@ function runtimeSettings() {
     if (!models.length) problems.push("config.json model is empty or malformed");
   }
   const manualIncomplete = !(url && key && models.length) &&
-    !!(data.url !== undefined || data.key !== undefined || data.model !== undefined);
+    !!(data.url !== undefined || data.key !== undefined);
   const manual = url && key && models.length
     ? { url, key, models, kind: /\/messages(\/?)$/i.test(url) ? "zcode-anthropic" : undefined }
     : null;
@@ -184,6 +192,7 @@ function runtimeSettings() {
     problems,
     manual,
     manualIncomplete,
+    models,
     noAi,
     noAiScreen,
     claudeBin: envString("AUTOCOMMIT_CLAUDE_BIN") || cfgString("claudeBin"),
@@ -613,6 +622,15 @@ function pushAttempt(attempts, attempt) {
   if (attempts.length < 12) attempts.push(attempt);
 }
 
+// Only config.json model / AUTOCOMMIT_LLM_MODEL feeds HTTP providers. Session
+// model lists (ZCode modelOrder, WorkBuddy/CodeBuddy ids, ANTHROPIC_MODEL) are
+// deliberately not consulted: the session's model may be a reasoning model or
+// a name the endpoint does not serve, so the user picks one explicitly.
+function explicitModels(settings) {
+  const resolved = settings || runtimeSettings();
+  return Array.isArray(resolved.models) ? resolved.models : [];
+}
+
 function loadZcodeProvider(notes, opts) {
   const disabled = noAiReason(opts && opts.settings);
   if (disabled) {
@@ -644,6 +662,11 @@ function loadZcodeProvider(notes, opts) {
   }
   const api = apiOf(rule);
   const key = process.env.AUTOCOMMIT_LLM_KEY || (rule.config.access && rule.config.access.apiKey);
+  const models = explicitModels(opts && opts.settings);
+  if (!models.length) {
+    addNote(notes, "zcode", NO_MODEL_NOTE);
+    return null;
+  }
 
   const override = process.env.AUTOCOMMIT_LLM_URL;
   let url;
@@ -659,22 +682,13 @@ function loadZcodeProvider(notes, opts) {
     url = /\/v1$/i.test(base) ? base + "/chat/completions" : base + "/v1/chat/completions";
   }
   const anthropic = !override && isAnthropic(rule);
-  const model = process.env.AUTOCOMMIT_LLM_MODEL;
-  let models;
-  if (model) {
-    models = model.split(",").map(s => s.trim()).filter(Boolean);
-  } else if (Array.isArray(rule.config.modelOrder) && rule.config.modelOrder.length) {
-    models = rule.config.modelOrder.filter(m => typeof m === "string" && m);
-  } else {
-    models = [anthropic ? "glm-5.3-flash" : "workbuddy/deepseek-v4.1-flash"];
-  }
   return { url, key, models, kind: anthropic ? "zcode-anthropic" : undefined };
 }
 
 // WorkBuddy: the desktop app runs a loopback chat proxy and injects its URL, a
 // per-session bearer token and a session context header into the hook env.
 // The proxy only speaks SSE (non-stream requests are rejected with 11101).
-function loadWorkbuddyProvider(notes) {
+function loadWorkbuddyProvider(notes, opts) {
   const url = process.env.WORKBUDDY_VLM_CHAT_URL;
   const token = process.env.WORKBUDDY_VLM_AUTH_TOKEN;
   const context = process.env.WORKBUDDY_VLM_CONTEXT;
@@ -688,43 +702,12 @@ function loadWorkbuddyProvider(notes) {
     return null;
   }
 
-  const override = process.env.AUTOCOMMIT_LLM_MODEL;
-  const candidates = override
-    ? override.split(",")
-    : [process.env.CODEBUDDY_CURRENT_MODEL_ID, process.env.WORKBUDDY_VLM_MODEL];
-  const seen = new Set();
-  const models = candidates
-    .map(m => (typeof m === "string" ? m.trim() : ""))
-    .filter(m => m && !seen.has(m) && seen.add(m));
+  const models = explicitModels(opts && opts.settings);
   if (!models.length) {
-    addNote(notes, "workbuddy",
-      "no model id (AUTOCOMMIT_LLM_MODEL / CODEBUDDY_CURRENT_MODEL_ID / WORKBUDDY_VLM_MODEL)");
+    addNote(notes, "workbuddy", NO_MODEL_NOTE);
     return null;
   }
   return { kind: "workbuddy", url, token, context, models };
-}
-
-// Claude Code model candidates, in preference order. A real Claude Code 2.1.x
-// hook environment does not set ANTHROPIC_MODEL at all: it exposes the
-// session's model aliases through ANTHROPIC_DEFAULT_*_MODEL,
-// ANTHROPIC_SMALL_FAST_MODEL and CLAUDE_CODE_MODEL_CAPABILITIES ("id=cap,cap;id=...").
-function claudeModelCandidates(override) {
-  if (override) return override.split(",").map(s => s.trim()).filter(Boolean);
-  const capabilityModels = String(process.env.CLAUDE_CODE_MODEL_CAPABILITIES || "")
-    .split(";")
-    .map(part => part.split("=")[0].trim())
-    .filter(Boolean);
-  const seen = new Set();
-  return [
-    process.env.ANTHROPIC_MODEL,
-    process.env.ANTHROPIC_SMALL_FAST_MODEL,
-    process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL,
-    process.env.ANTHROPIC_DEFAULT_SONNET_MODEL,
-    process.env.ANTHROPIC_DEFAULT_OPUS_MODEL,
-    ...capabilityModels
-  ]
-    .map(m => (typeof m === "string" ? m.trim() : ""))
-    .filter(m => m && !seen.has(m) && seen.add(m));
 }
 
 // Windows node cannot stat Git-Bash style /c/... paths, which hand-written
@@ -813,9 +796,11 @@ function loadClaudeCliProvider(notes, settings) {
 }
 
 // Claude Code: the session's Anthropic endpoint (ANTHROPIC_*), with the same
-// /v1/messages request as the zcode-anthropic path. With no endpoint at all the
-// caller may allow the claude -p fallback; a base URL without a key is a
-// misconfiguration, not a subscription login, so the CLI must not bypass it.
+// /v1/messages request as the zcode-anthropic path. The endpoint and key may be
+// inherited; the model must still come from config.json / AUTOCOMMIT_LLM_MODEL.
+// With no endpoint at all the caller may allow the claude -p fallback; a base
+// URL without a key is a misconfiguration, not a subscription login, so the CLI
+// must not bypass it.
 function loadClaudeProvider(notes, opts) {
   const key = process.env.AUTOCOMMIT_LLM_KEY ||
     process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY;
@@ -841,13 +826,12 @@ function loadClaudeProvider(notes, opts) {
     url = /\/messages$/.test(url) ? url : url + "/v1/messages";
     kind = "zcode-anthropic";
   }
-  const candidates = claudeModelCandidates(process.env.AUTOCOMMIT_LLM_MODEL);
-  if (!candidates.length) {
-    addNote(notes, "claude",
-      "no model candidate from ANTHROPIC_MODEL / ANTHROPIC_SMALL_FAST_MODEL / ANTHROPIC_DEFAULT_*_MODEL / CLAUDE_CODE_MODEL_CAPABILITIES");
+  const models = explicitModels(opts && opts.settings);
+  if (!models.length) {
+    addNote(notes, "claude", NO_MODEL_NOTE);
     return null;
   }
-  return { url, key, models: candidates, kind };
+  return { url, key, models, kind };
 }
 
 // A settings-only file (no endpoint) is silent; a partial endpoint records one
