@@ -977,10 +977,11 @@ function expandHome(value) {
   return raw;
 }
 
-function resolveKeyFile(value) {
-  const expanded = expandHome(value);
-  if (!expanded) return "";
-  let file = expanded;
+// Expands ~ and Git-Bash paths but keeps a relative path relative, so
+// config.json can store `llm.key` next to itself.
+function normalizeKeyFile(value) {
+  let file = expandHome(value);
+  if (!file) return "";
   if (process.platform === "win32") {
     const drive = /^\/([a-z])\/(.*)$/i.exec(file);
     const cyg = /^\/cygdrive\/([a-z])\/(.*)$/i.exec(file);
@@ -990,13 +991,22 @@ function resolveKeyFile(value) {
       file = path.join(os.tmpdir(), file.slice(5).replace(/^[\\/]/, ""));
     }
   }
+  return file;
+}
+
+// Relative paths are resolved against baseDir (the config file's directory for
+// config.json, the process cwd for env values); an omitted baseDir means cwd.
+function resolveKeyFile(value, baseDir) {
+  const file = normalizeKeyFile(value);
+  if (!file) return "";
+  if (!path.isAbsolute(file) && baseDir) return path.resolve(baseDir, file);
   return path.resolve(file);
 }
 
 // Never returns the key itself: callers only learn whether the file can supply
 // one. Parsing matches hooks/auto-commit-msg.cjs (first non-empty line, 8 KiB).
-function keyFileStatus(value) {
-  const file = resolveKeyFile(value);
+function keyFileStatus(value, baseDir) {
+  const file = resolveKeyFile(value, baseDir);
   if (!file) return { ok: false, reason: "path is empty", file: "" };
   let stat;
   try {
@@ -1115,8 +1125,8 @@ function effectiveConfig() {
   const url = pickString("AUTOCOMMIT_LLM_URL", "url");
   const key = pickString("AUTOCOMMIT_LLM_KEY", "key");
   const keyFile = pickString("AUTOCOMMIT_LLM_KEY_FILE", "keyFile");
-  if (keyFile.value) keyFile.value = resolveKeyFile(keyFile.value);
-  const keyFileState = keyFile.value ? keyFileStatus(keyFile.value) : null;
+  const keyFileBase = keyFile.source === "env" ? process.cwd() : path.dirname(read.file);
+  const keyFileState = keyFile.value ? keyFileStatus(keyFile.value, keyFileBase) : null;
   if (key.value && keyFile.value) {
     warnings.push("both key and keyFile are set; key wins");
   }
@@ -1279,7 +1289,7 @@ module.exports = {
   SKILL_ROOT, ASSET_DIR, ASSET_FILES, FALLBACK_AGENT,
   skillInstallDir, userConfigFile, readUserConfig, maskSecret, normalizeModels,
   validateConfigValue, writeUserConfig, effectiveConfig, USER_CONFIG_KNOWN_KEYS,
-  resolveKeyFile, keyFileStatus, KEY_FILE_MAX_BYTES,
+  resolveKeyFile, normalizeKeyFile, keyFileStatus, KEY_FILE_MAX_BYTES,
   compareDirs, resolveSourceDir,
   parseArgs, detectAgent, projectDir,
   installDir, installScript, installHelper, stateFile,

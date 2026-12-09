@@ -101,7 +101,9 @@ file once, outside chat, and never enters the conversation or `config.json`.
    ```
 
    `--show` must print `key : (from file) <path>` and
-   `keyFile : readable, ...`; it never prints the key.
+   `keyFile : readable, ...`; it never prints the key. A relative
+   `--key-file` is resolved against `config.json`'s directory (usually
+   `<skill-dir>`), so `llm.key` and `<skill-dir>/llm.key` both work.
 5. The hook rereads the file on every Stop; no reinstall or restart is needed.
 
 If the user pastes a key in chat, do not repeat or store it. Tell them to rotate

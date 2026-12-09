@@ -44,13 +44,15 @@ function userConfigFile() {
 }
 
 // fs does not expand `~`, and prompt-supplied paths often use it.
-function readKeyFile(value) {
+function readKeyFile(value, baseDir) {
   let file = String(value == null ? "" : value).trim();
   if (!file) return { key: "", error: "key file path is empty" };
   if (/^~(?=$|[\\/])/.test(file)) {
     file = path.join(os.homedir(), file.slice(1).replace(/^[\\/]/, ""));
   }
-  file = path.resolve(nativePath(file));
+  file = nativePath(file);
+  if (!path.isAbsolute(file) && baseDir) file = path.join(baseDir, file);
+  file = path.resolve(file);
   let stat;
   try {
     stat = fs.statSync(file);
@@ -152,10 +154,13 @@ function runtimeSettings() {
   // local file. A literal key always wins over a key file.
   const url = envString("AUTOCOMMIT_LLM_URL") || cfgString("url");
   let key = envString("AUTOCOMMIT_LLM_KEY") || cfgString("key");
-  const keyFile = envString("AUTOCOMMIT_LLM_KEY_FILE") || cfgString("keyFile");
+  const keyFileEnv = envString("AUTOCOMMIT_LLM_KEY_FILE");
+  const keyFile = keyFileEnv || cfgString("keyFile");
+  // config.json paths are relative to config.json; env paths to the process cwd.
+  const keyFileBase = keyFileEnv ? process.cwd() : path.dirname(read.file);
   if (key && keyFile) problems.push("both key and keyFile are set; key wins");
   if (!key && keyFile) {
-    const loaded = readKeyFile(keyFile);
+    const loaded = readKeyFile(keyFile, keyFileBase);
     if (loaded.key) key = loaded.key;
     else problems.push(loaded.error);
   }

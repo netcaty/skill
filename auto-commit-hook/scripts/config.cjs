@@ -3,6 +3,7 @@
 "use strict";
 
 const fs = require("fs");
+const path = require("path");
 const lib = require("./lib.cjs");
 
 function parseArgs(argv) {
@@ -97,7 +98,7 @@ function save(opts) {
       delete data.keyFile;
     }
     if (opts.keyFile) {
-      const keyFile = lib.resolveKeyFile(opts.keyFile);
+      const keyFile = lib.normalizeKeyFile(opts.keyFile);
       if (!keyFile) throw new Error("--key-file must not be empty");
       data.keyFile = keyFile;
       delete data.key;
@@ -109,7 +110,7 @@ function save(opts) {
       warnings.push("no --model given; AI commit messages stay disabled until a model is configured");
     }
     if (data.keyFile) {
-      const status = lib.keyFileStatus(data.keyFile);
+      const status = lib.keyFileStatus(data.keyFile, path.dirname(lib.userConfigFile()));
       if (!status.ok) {
         warnings.push("key file " + status.reason + ": " + data.keyFile +
           " (create it and write the key there, not in chat)");
@@ -214,7 +215,8 @@ function main() {
       "  --url <llm-url>        full endpoint URL, anthropic (/v1/messages) or",
       "                         openai (/v1/chat/completions) style",
       "  --key-file <path>      file holding the API key (preferred; the key never",
-      "                         enters chat or config.json); ~ is expanded",
+      "                         enters chat or config.json); relative paths are",
+      "                         resolved against config.json's directory",
       "  --key <api-key>        literal key for local use only; agents must not use it",
       "  --model <id[,id...]>   model id(s), tried in order",
       "",

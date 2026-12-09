@@ -143,6 +143,25 @@ test("--key-file stores a path and never prints the key", () => {
   assert.ok(!JSON.stringify(json).includes("super-secret-key"));
 });
 
+test("a relative key-file resolves against config.json's directory", () => {
+  const dir = tmp();
+  const keyFile = path.join(dir, "llm.key");
+  fs.writeFileSync(keyFile, "file-secret\n");
+  const save = run(dir, ["--url", "https://example.com/v1/messages",
+    "--key-file", "llm.key", "--model", "test-model"]);
+  assert.strictEqual(save.status, 0, save.stderr);
+  assert.match(save.stdout, /keyFile:\s+llm\.key/);
+  assert.strictEqual(readConfig(dir).keyFile, "llm.key");
+
+  const show = run(dir, ["--show"]);
+  assert.strictEqual(show.status, 0, show.stderr);
+  assert.match(show.stdout, /keyFile\s+: readable,/);
+
+  const json = JSON.parse(run(dir, ["--show", "--json"]).stdout);
+  assert.strictEqual(json.effective.keyFile.value, "llm.key");
+  assert.strictEqual(json.effective.keyFile.status.file, keyFile);
+});
+
 test("--key and --key-file conflict, and keyFile is not settable", () => {
   const dir = tmp();
   const keyFile = path.join(dir, "llm.key");

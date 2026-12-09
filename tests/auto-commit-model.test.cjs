@@ -152,6 +152,22 @@ test("keyFile supplies the key without storing it in config.json", () => {
   });
 });
 
+test("a relative keyFile resolves against config.json's directory", () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "llm.key"), "relative-secret\n");
+  const cfg = writeConfig(dir, {
+    url: "http://127.0.0.1:9/v1/messages",
+    keyFile: "llm.key",
+    model: ["model-a"]
+  });
+  const notes = [];
+  withEnv({ AUTOCOMMIT_CONFIG: cfg }, () => {
+    const provider = helper.loadProvider(notes, helper.runtimeSettings());
+    assert.ok(provider, noteText(notes));
+    assert.strictEqual(provider.key, "relative-secret");
+  });
+});
+
 test("AUTOCOMMIT_LLM_KEY_FILE works and a literal key wins", () => {
   const dir = tmp();
   const keyFile = path.join(dir, "llm.key");
