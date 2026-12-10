@@ -25,8 +25,8 @@ real Electron executable automatically.
   `status --update` before reporting drift.
 - **Do not read or analyze `hooks/` or `scripts/`** during normal usage; rely on
   this guide, `references/`, and command output.
-- **Run commands yourself** (except secret-bearing configs — see
-  [Hook config](#hook-config)); never ask the user to run non-secret commands.
+- **Run commands yourself**; never ask the user to run non-secret commands.
+  Secret-bearing configs are the exception — see [Hook config](#hook-config).
 - Ground every answer in the printed output. On non-zero exit, quote the
   `Error:` line and its named fix first.
 - Fix a paused hook with `enable` and a stale copy with an update — never a
@@ -42,6 +42,8 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
     twice per turn and is refused unless `--force`.
   - `--agent <agent>` overrides host detection; `--config <file>`,
     `--timeout <ms>` (default 30000), `--dry-run`.
+  - A successful install is only half the request: then make the endpoint
+    offer in [Offer configuration after install](#offer-configuration-after-install).
 - **Inspect & diagnose**:
   - `status` (current scope) | `status --all` | `status --all --json`
   - `status --doctor` (runtime blockers)
@@ -72,10 +74,28 @@ complete endpoint it writes the deterministic `chore: update ...` file list.
 its sole writer. The key file is the exception: the user writes it directly and
 the agent never reads or prints its contents.
 
-### Prompt-driven setup without exposing the key
+### Offer configuration after install
 
-The user can configure the endpoint from chat; the key is written to a local
-file once, outside chat, and never enters the conversation or `config.json`.
+After a successful `install` (not `--dry-run`), run `config --show`. A complete
+endpoint shows a real `url`, a `key` (`(from file) ...` with
+`keyFile : readable`, or a masked literal) and a `model` (not `(none)` /
+`(not configured)`), with no endpoint `warning :` line. If it is complete, say
+AI commit messages are already configured and stop.
+
+Otherwise close the turn with one question, in the user's language, after the
+install report and safety summary — e.g. "Hook 已装好，但提交信息暂时是
+`chore: update ...` 文件列表。要现在配置模型端点吗？需要 URL 和 model id；
+API key 由你自己写进本地文件，不用发给我。" On yes, follow
+[Prompt-driven setup without exposing the key](#prompt-driven-setup-without-exposing-the-key);
+on no, say commits use the file list until an endpoint is configured and name
+the phrase that starts setup later (配置 hook / "configure the hook").
+
+One question, not a gate: the hook works either way. Do not re-ask in the same
+session or after a refusal, and skip the offer when the `install` is only an
+update's asset-refresh step. If the user already gave a URL and model in the
+same request, skip the question and start setup.
+
+### Prompt-driven setup without exposing the key
 
 1. Ask for the endpoint URL and model id only. **Never ask for the key.**
 2. Create the key file (default `<skill-dir>/llm.key`) empty and private:
@@ -105,28 +125,26 @@ file once, outside chat, and never enters the conversation or `config.json`.
 5. The hook rereads the file on every Stop; no reinstall or restart is needed.
 
 If the user pastes a key in chat, do not repeat or store it. Tell them to rotate
-it and put the new key in the file. Never run `config --key <secret>`; `--key`
-exists only for a human working locally.
+it and put the new key in the file.
 
-For CI or a pre-set environment, `AUTOCOMMIT_LLM_KEY_FILE` (path) or
-`AUTOCOMMIT_LLM_KEY` can come from the host environment; then only `--url` and
-`--model` need to be saved.
+Other `config` usage — run all of these yourself; they carry no secret:
 
 ```bash
 bash <skill-dir>/scripts/run.sh config --show
 bash <skill-dir>/scripts/run.sh config --url <url> --model <models> --key-file <path>
-bash <skill-dir>/scripts/run.sh config --set <key>=<value>
+bash <skill-dir>/scripts/run.sh config --set <key>=<value>   # noAi, noAiScreen, aiTimeoutMs, aiTotalMs, sourceDir
 bash <skill-dir>/scripts/run.sh config --unset <key>
 bash <skill-dir>/scripts/run.sh config --clear
 ```
 
-- Run `--show`, `--url`, `--model`, `--key-file`, `--set` (`noAi`,
-  `noAiScreen`, `aiTimeoutMs`, `aiTotalMs`, `sourceDir`), `--unset`, and
-  `--clear` yourself; these carry no secret. Never run `--key`.
-- **Secret hygiene**: never ask for, accept, print, reconstruct, or pass an API
-  key in chat or in commands you run. The key file path is not secret; its
-  contents are. A complete manual endpoint is the only LLM source; env vars win
-  per key.
+Never run `--key`; it exists only for a human working locally. For CI or a
+pre-set environment, `AUTOCOMMIT_LLM_KEY_FILE` (path) or `AUTOCOMMIT_LLM_KEY`
+can come from the host environment, leaving only `--url` and `--model` to save.
+
+**Secret hygiene**: never ask for, accept, print, reconstruct, or pass an API
+key in chat or in commands you run. The key file path is not secret; its
+contents are. A complete manual endpoint is the only LLM source; env vars win
+per key.
 
 ## Reporting & safety
 
