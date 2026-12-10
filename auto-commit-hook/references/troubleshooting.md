@@ -157,8 +157,12 @@ git -C /path/to/repo log -1
   the prefix is what keeps `status` from reporting `unknown`. The `Stop` payload
   carries `response_text` (the final reply), `cwd`, `transcript_path` and
   `stop_hook_active`; the hook takes the workspace from `cwd` because Kimi
-  exports no project variable to hooks. Kimi watches `config.toml`, so a new
-  entry is picked up without a restart and applies from the next turn.
+  exports no project variable to hooks. The `AUTOCOMMIT_AGENT=kimi` prefix also
+  makes the registration authoritative: a Kimi hook started from a terminal that
+  still carries ZCode or Claude markers is reported as `kimi` and keeps reading
+  the payload `cwd`, instead of being mistaken for that other host. Kimi watches
+  `config.toml`, so a new entry is picked up without a restart and applies from
+  the next turn.
 - **MiniMax Code**: pass `--agent minimax` (user scope writes
   `~/.minimax/hooks.json`, or `$MINIMAX_DATA_DIR`; workspace scope writes
   `<project>/.minimax/hooks.json`). The schema is Claude-compatible but

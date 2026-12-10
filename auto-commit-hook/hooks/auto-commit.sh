@@ -31,18 +31,28 @@ script_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)
 # source): the minimal brand-specific markers per agent, in priority order. An
 # agent with no matching row stays "unknown" unless AUTOCOMMIT_AGENT was pre-set.
 # codebuddy has no install profile; its row only selects the runtime binary.
+#
+# AUTOCOMMIT_AGENT wins over the table. The installer writes it into the
+# registered command for hosts that export no marker to hook processes (Kimi
+# Code), and that registration is authoritative: a Kimi hook launched from a
+# terminal that still carries ZCode or Claude markers must not be mistaken for
+# another host, or it would report the wrong agent and read the wrong project
+# directory. Manual hook runs may still set it by hand.
 agent=unknown
-while IFS='|' read -r name vars && [ -n "$name" ]; do
-  for marker in $vars; do
-    if [ -n "${!marker:-}" ]; then
-      case "$name" in
-        codebuddy) agent="codebuddy:${CODEBUDDY_HOST:-codebuddy}" ;;
-        *) agent=$name ;;
-      esac
-      break 2
-    fi
-  done
-done <<'EOF'
+if [ -n "${AUTOCOMMIT_AGENT:-}" ]; then
+  agent=$AUTOCOMMIT_AGENT
+else
+  while IFS='|' read -r name vars && [ -n "$name" ]; do
+    for marker in $vars; do
+      if [ -n "${!marker:-}" ]; then
+        case "$name" in
+          codebuddy) agent="codebuddy:${CODEBUDDY_HOST:-codebuddy}" ;;
+          *) agent=$name ;;
+        esac
+        break 2
+      fi
+    done
+  done <<'EOF'
 workbuddy|WORKBUDDY_PRODUCT_NAME
 zcode|ZCODE_SESSION_ID
 kimi|KIMI_CODE_SESSION_ID KIMI_SESSION_ID
@@ -52,8 +62,6 @@ agy|ANTIGRAVITY_CONVERSATION_ID
 minimax|MINIMAX_PROJECT_DIR MAVIS_PROJECT_DIR
 codebuddy|CODEBUDDY_HOST CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT
 EOF
-if [ "$agent" = "unknown" ] && [ -n "${AUTOCOMMIT_AGENT:-}" ]; then
-  agent=$AUTOCOMMIT_AGENT
 fi
 
 AUTOCOMMIT_AGENT=$agent

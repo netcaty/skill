@@ -562,6 +562,43 @@ test("auto-commit.sh skips a Kimi stop-hook continuation turn", () => {
   assert.strictEqual(git(repo, ["log", "--oneline"]).stdout.trim(), "");
 });
 
+test("the registered Kimi command wins over a foreign host marker", () => {
+  const repo = initRepo();
+  const hookCwd = tmp();
+  const state = tmp();
+  fs.writeFileSync(path.join(repo, "kimi.txt"), "hello\n");
+
+  // Kimi exports no marker to hook processes, so the installer writes
+  // AUTOCOMMIT_AGENT into the command. A terminal that still carries a ZCode
+  // marker must not turn that registration into a different host.
+  const res = spawnSync(BASH, [HOOK], {
+    cwd: hookCwd,
+    encoding: "utf8",
+    timeout: 30000,
+    input: JSON.stringify({
+      hook_event_name: "Stop",
+      cwd: repo,
+      response_text: "Add a Kimi note",
+      stop_hook_active: false
+    }),
+    env: cleanEnv({
+      AUTOCOMMIT_NODE: process.execPath,
+      AUTOCOMMIT_STATE_DIR: state,
+      AUTOCOMMIT_NO_AI: "1",
+      AUTOCOMMIT_AGENT: "kimi",
+      ZCODE_SESSION_ID: "foreign-session"
+    })
+  });
+
+  assert.strictEqual(res.status, 0, res.stderr);
+  const lastRun = JSON.parse(fs.readFileSync(path.join(state, "last-run.json"), "utf8"));
+  assert.strictEqual(lastRun.agent, "kimi");
+  assert.strictEqual(lastRun.status, "ok");
+  assert.strictEqual(git(repo, ["log", "-1", "--format=%s"]).stdout.trim(),
+    "chore: update kimi.txt",
+    "the workspace must come from the payload cwd, not ZCODE_PROJECT_DIR");
+});
+
 test("auto-commit.sh commits from MINIMAX_PROJECT_DIR and records the agent", () => {
   const repo = initRepo();
   const hookCwd = tmp();
