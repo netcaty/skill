@@ -10,7 +10,7 @@ function main() {
       "Usage: node install.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy|qoder",
+      "  --agent zcode|workbuddy|claude|agy|qoder|kimi|minimax",
       "                           Target agent's config format; auto-detected from",
       "                           the session environment when omitted",
       "  --scope workspace|user   Config scope (default: user)",
@@ -27,6 +27,7 @@ function main() {
 
   const project = lib.projectDir(opts);
   const cfgPath = lib.configPath(opts);
+  const format = lib.configFormat(opts);
   const bash = lib.findBash(opts.agent);
   if (!bash) {
     throw new Error("bash not found. Install Git for Windows (it includes bash) or set AUTOCOMMIT_BASH.");
@@ -41,14 +42,14 @@ function main() {
     : [other].filter(Boolean);
   const conflicts = checkedConfigs
     .filter(file => path.resolve(file).toLowerCase() !== path.resolve(cfgPath).toLowerCase())
-    .filter(file => lib.installStatusIn(file) === true);
+    .filter(file => lib.installStatusIn(file, format) === true);
   if (conflicts.length && !opts.force) {
     throw new Error("Auto-commit hook is already installed at " + conflicts.join(", ") +
       ". Uninstall it first, or pass --force to install both (two commits per turn).");
   }
 
-  const { exists, data } = lib.readConfig(cfgPath);
-  const previousEnabled = lib.previousEnabledValue(data);
+  const { exists, data } = lib.readConfig(cfgPath, format);
+  const previousEnabled = lib.previousEnabledValue(data, opts.agent);
   const existingHooks = lib.countAllHooks(data);
   const disabledBy = opts.agent === "claude" ? lib.claudeDisableFlags(project) : [];
   const lastRun = lib.readLastRun(opts.agent);
@@ -58,8 +59,15 @@ function main() {
   // agents embed the native path in a quoted forward-slash command string.
   const usesCommandString = opts.agent !== "zcode";
   const scriptArg = usesCommandString ? script : lib.toPosixPath(script);
-  lib.ensureStopHook(data, bash, scriptArg, opts.timeoutMs, opts.agent);
+  lib.ensureStopHook(data, bash, scriptArg, opts.timeoutMs, opts.agent, opts.scope);
   const git = lib.gitCheck(project);
+  // Kimi Code and MiniMax Code reject a timeout their schema does not allow,
+  // so the registered value can be lower than the requested one.
+  const registeredTimeoutMs = opts.agent === "minimax"
+    ? Math.min(10, Math.max(1, Math.round(opts.timeoutMs / 1000))) * 1000
+    : opts.agent === "kimi"
+      ? Math.min(600, Math.max(1, Math.round(opts.timeoutMs / 1000))) * 1000
+      : opts.timeoutMs;
 
   let backup = "";
   if (!opts.dryRun) {
@@ -84,6 +92,7 @@ function main() {
       ? lib.hookCommandForAgent(opts.agent, bash, script)
       : undefined,
     timeoutMs: opts.timeoutMs,
+    registeredTimeoutMs,
     backup,
     dryRun: opts.dryRun,
     previousEnabled,
@@ -153,6 +162,22 @@ function main() {
     console.log("Note: project-level Claude Code hooks require workspace trust (approve the");
     console.log("project or confirm under /hooks). The hook went to settings.local.json;");
     console.log("use --config .claude/settings.json only if you intend to commit it.");
+  }
+  if (registeredTimeoutMs < opts.timeoutMs) {
+    console.log("");
+    console.log("Note: " + opts.agent + " rejects a handler timeout above " +
+      (registeredTimeoutMs / 1000) + " s, so the hook is registered with " +
+      (registeredTimeoutMs / 1000) + " s instead of " + (opts.timeoutMs / 1000) + " s.");
+  }
+  if (opts.agent === "minimax" && opts.scope === "workspace") {
+    console.log("");
+    console.log("Note: MiniMax Code keeps project hooks off until you turn them on in");
+    console.log("Settings -> Hooks -> Project (设置 → 钩子 → 项目). The hook will not run before that.");
+  }
+  if (opts.agent === "kimi") {
+    console.log("");
+    console.log("Note: Kimi Code watches config.toml, so the hook is picked up without a restart;");
+    console.log("it applies from the next turn.");
   }
   console.log("");
   console.log("Note: each turn this hook stages all workspace changes (git add -A) and commits with --no-verify.");

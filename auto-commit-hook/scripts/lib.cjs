@@ -32,8 +32,24 @@ const AGY_HOOK_EVENTS = new Set([
   "PreInvocation", "PostInvocation", "Stop"
 ]);
 
+// Kimi Code resolves its data directory from KIMI_CODE_HOME, MiniMax Code from
+// MINIMAX_DATA_DIR / MAVIS_DATA_DIR; both default to a dot-directory in $HOME.
+function kimiHome(home) {
+  const override = process.env.KIMI_CODE_HOME;
+  return override && override.trim() ? path.resolve(override.trim()) : path.join(home, ".kimi-code");
+}
+function minimaxHome(home) {
+  const override = process.env.MINIMAX_DATA_DIR || process.env.MAVIS_DATA_DIR;
+  return override && override.trim() ? path.resolve(override.trim()) : path.join(home, ".minimax");
+}
+
 function defineAgent(profile) {
-  return Object.freeze(Object.assign({ priority: 1000 }, profile));
+  return Object.freeze(Object.assign({
+    priority: 1000,
+    configFormat: "json",
+    userScopeOnly: false,
+    maxTimeoutMs: 3600000
+  }, profile));
 }
 
 const AGENT_PROFILES = {
@@ -134,6 +150,51 @@ const AGENT_PROFILES = {
       };
     },
     hookSchema: "named-flat"
+  }),
+  // Kimi Code registers hooks through a `hooks` array in config.toml. The
+  // project-level `.kimi-code/local.toml` only understands
+  // workspace.additional_dir, so hooks exist at user scope only.
+  kimi: defineAgent({
+    name: "kimi",
+    priority: 25,
+    configFormat: "toml",
+    userScopeOnly: true,
+    detect(env) {
+      return !!(env.KIMI_CODE_SESSION_ID || env.KIMI_SESSION_ID);
+    },
+    installDir(home) {
+      return path.join(kimiHome(home), "hooks", "auto-commit");
+    },
+    configPaths(project, home) {
+      return {
+        workspace: path.join(project, ".kimi-code", "local.toml"),
+        user: path.join(kimiHome(home), "config.toml")
+      };
+    },
+    hookSchema: "toml-array",
+    // Kimi validates the whole array: one bad entry drops the hook silently.
+    maxTimeoutMs: 600000
+  }),
+  // MiniMax Code reads a Claude-compatible hooks.json, but a handler whose
+  // timeout is not an integer 1..10 is rejected outright (defaultTimeout 5 s),
+  // and all handlers of one event share a 15 s budget.
+  minimax: defineAgent({
+    name: "minimax",
+    priority: 45,
+    maxTimeoutMs: 10000,
+    detect(env) {
+      return !!(env.MINIMAX_PROJECT_DIR || env.MAVIS_PROJECT_DIR);
+    },
+    installDir(home) {
+      return path.join(minimaxHome(home), "hooks", "auto-commit");
+    },
+    configPaths(project, home) {
+      return {
+        workspace: path.join(project, ".minimax", "hooks.json"),
+        user: path.join(minimaxHome(home), "hooks.json")
+      };
+    },
+    hookSchema: "command-flat-minimax"
   })
 };
 
@@ -237,6 +298,11 @@ function parseArgs(argv) {
   if (!AGENTS.includes(opts.agent)) {
     throw new Error("--agent must be one of: " + AGENTS.join(", "));
   }
+  const profile = getAgentProfile(opts.agent);
+  if (opts.scope === "workspace" && profile && profile.userScopeOnly) {
+    throw new Error(opts.agent + " has no project-level hook configuration; " +
+      "use --scope user");
+  }
   if (!Number.isFinite(opts.timeoutMs) || opts.timeoutMs < 1000) {
     throw new Error("--timeout must be at least 1000 ms");
   }
@@ -325,7 +391,10 @@ function writeConfig(file, data, agent) {
     fs.copyFileSync(file, backup);
   }
   const tmp = file + ".tmp-" + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", "utf8");
+  const text = data && data._toml
+    ? tomlRender(data._toml)
+    : JSON.stringify(data, null, 2) + "\n";
+  fs.writeFileSync(tmp, text, "utf8");
   try {
     fs.renameSync(tmp, file);
   } catch {
@@ -339,10 +408,216 @@ function isFile(file) {
   try { return fs.statSync(file).isFile(); } catch { return false; }
 }
 
-function previousEnabledValue(config) {
+// --- Kimi Code: TOML host config ---------------------------------------------
+// Kimi's config.toml also holds providers, models and API keys, so it is never
+// re-serialized: every [[hooks]] block is cut out of the raw text and the
+// surviving blocks are re-appended at the end, leaving all other bytes alone.
+// A document this scanner cannot read safely (an inline `hooks = [...]`, a
+// nested table inside a block, a non-scalar value) is reported and left
+// untouched rather than rewritten.
+const TOML_HEADER_RE = /^\s*(\[\[?)\s*([^[\]]+?)\s*(\]\]?)\s*(?:#.*)?$/;
+
+function tomlParseScalar(text) {
+  const raw = String(text).trim();
+  if (raw.startsWith('"')) {
+    let out = "";
+    for (let i = 1; i < raw.length; i++) {
+      const ch = raw[i];
+      if (ch === "\\") {
+        const next = raw[i + 1];
+        if (next === undefined) return null;
+        out += next === "n" ? "\n" : next === "t" ? "\t" : next === "r" ? "\r" : next;
+        i++;
+        continue;
+      }
+      if (ch === '"') return { value: out, rest: raw.slice(i + 1) };
+      out += ch;
+    }
+    return null;
+  }
+  if (raw.startsWith("'")) {
+    const end = raw.indexOf("'", 1);
+    if (end === -1) return null;
+    return { value: raw.slice(1, end), rest: raw.slice(end + 1) };
+  }
+  if (/^[+-]?\d+$/.test(raw)) return { value: Number(raw), rest: "" };
+  if (raw === "true" || raw === "false") return { value: raw === "true", rest: "" };
+  return null;
+}
+
+function tomlQuote(value) {
+  return '"' + String(value)
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t") + '"';
+}
+
+function tomlRenderValue(value) {
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return tomlQuote(value);
+}
+
+// Ordered [key, value] pairs per block, so a foreign hook keeps every field it
+// declared (and their order) when the blocks are re-appended.
+function tomlScanHooks(raw) {
+  const lines = String(raw == null ? "" : raw).split("\n");
+  const blocks = [];
+  let open = null;
+  let inlineHooks = false;
+  let unsupported = "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const header = TOML_HEADER_RE.exec(line);
+    if (header) {
+      if (open) { open.end = i; blocks.push(open); open = null; }
+      const key = header[2];
+      if (key === "hooks" && header[1] === "[[") {
+        open = { start: i, end: lines.length, fields: [] };
+      } else if (key.startsWith("hooks.")) {
+        unsupported = "a nested table inside a [[hooks]] block";
+      }
+      continue;
+    }
+    if (open) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const assign = /^([A-Za-z0-9_-]+)\s*=\s*(.*)$/.exec(trimmed);
+      if (!assign) { unsupported = "an unsupported line inside a [[hooks]] block"; continue; }
+      const parsed = tomlParseScalar(assign[2]);
+      if (!parsed) { unsupported = "a non-scalar value in a [[hooks]] block"; continue; }
+      const rest = parsed.rest.trim();
+      if (rest && !rest.startsWith("#")) { unsupported = "a trailing value in a [[hooks]] block"; continue; }
+      open.fields.push([assign[1], parsed.value]);
+      continue;
+    }
+    if (/^\s*hooks\s*=/.test(line)) inlineHooks = true;
+  }
+  if (open) { open.end = lines.length; blocks.push(open); }
+  return { blocks, inlineHooks, unsupported };
+}
+
+function tomlField(fields, name) {
+  const hit = fields.find(pair => pair[0] === name);
+  return hit ? hit[1] : undefined;
+}
+
+// A TOML hook entry in the same shape the JSON scanners already understand, so
+// count/find/strip keep working unchanged.
+function tomlEntryHook(fields) {
+  const command = tomlField(fields, "command");
+  const timeout = tomlField(fields, "timeout");
+  return {
+    type: "command",
+    command: typeof command === "string" ? command : "",
+    timeout: typeof timeout === "number" ? timeout : undefined
+  };
+}
+
+function tomlState(raw, exists) {
+  const scan = tomlScanHooks(raw);
+  return {
+    exists,
+    raw: String(raw == null ? "" : raw),
+    entries: scan.blocks.map(block => ({ fields: block.fields })),
+    scan
+  };
+}
+
+function tomlGuard(state, file) {
+  if (!state.exists) return;
+  if (state.scan.inlineHooks) {
+    throw new Error(file + " declares hooks as an inline array; refusing to modify it");
+  }
+  if (state.scan.unsupported) {
+    throw new Error(file + " has " + state.scan.unsupported + "; refusing to modify it");
+  }
+}
+
+function tomlRender(state) {
+  const lines = state.raw.split("\n");
+  const cut = new Set();
+  for (const block of state.scan.blocks) {
+    for (let i = block.start; i < block.end; i++) cut.add(i);
+  }
+  let text = lines.filter((_line, i) => !cut.has(i)).join("\n").replace(/\s*$/, "");
+  const blocks = state.entries.map(entry =>
+    ["[[hooks]]"].concat(entry.fields.map(([k, v]) => k + " = " + tomlRenderValue(v)))
+      .join("\n"));
+  if (!blocks.length) return text + "\n";
+  return text + (text ? "\n\n" : "") + blocks.join("\n\n") + "\n";
+}
+
+function readTomlConfig(file) {
+  if (!fs.existsSync(file)) return tomlState("", false);
+  const raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  return tomlState(raw, true);
+}
+
+// The TOML document is exposed to the CLIs as `{ _toml: state }`: nothing else
+// in the pipeline reads the config root for this host.
+function readConfig(file, format) {
+  if (formatForFile(file, format) === "toml") {
+    const state = readTomlConfig(file);
+    return { exists: state.exists, data: { _toml: state } };
+  }
+  if (!fs.existsSync(file)) return { exists: false, data: {} };
+  const raw = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  if (!raw.trim()) return { exists: true, data: {} };
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (err) {
+    throw new Error("Cannot parse " + file + ": " + err.message);
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error(file + " must contain a JSON object");
+  }
+  return { exists: true, data };
+}
+
+function configFormat(opts) {
+  const profile = getAgentProfile(opts && opts.agent);
+  return (profile && profile.configFormat) || "json";
+}
+
+// installStatusIn() is also called with a bare path (hookedConfigs, --purge),
+// so fall back to the extension when no profile is in reach.
+function formatForFile(file, format) {
+  if (format) return format;
+  return /\.toml$/i.test(String(file || "")) ? "toml" : "json";
+}
+
+function previousEnabledValue(config, agent) {
+  // MiniMax keeps the switch at the document root; ZCode keeps it under hooks.
+  if (agent === "minimax") {
+    return isPlainObject(config) && Object.prototype.hasOwnProperty.call(config, "enabled")
+      ? config.enabled
+      : "missing";
+  }
   const hooks = config && config.hooks;
   if (!hooks || typeof hooks !== "object" || Array.isArray(hooks)) return "missing";
   return Object.prototype.hasOwnProperty.call(hooks, "enabled") ? hooks.enabled : "missing";
+}
+
+// Puts the enable switch back the way install found it.
+function restoreEnabledValue(config, previous, agent) {
+  if (!isPlainObject(config) || previous === undefined || previous === null) return;
+  const target = agent === "minimax" ? config : config.hooks;
+  if (!isPlainObject(target)) return;
+  if (previous === "missing") delete target.enabled;
+  else target.enabled = previous;
+}
+
+// True when nothing but our own registration is left, so uninstall may delete a
+// file it created instead of leaving an empty one behind.
+function configIsEmpty(data) {
+  if (data && data._toml) {
+    const state = data._toml;
+    return state.entries.length === 0 && state.raw.trim() === "";
+  }
+  return isPlainObject(data) && Object.keys(data).length === 0;
 }
 
 // Claude Code (likewise Qoder under .qoder) merges hooks from user settings,
@@ -426,6 +701,13 @@ function eventArrays(hooks) {
 }
 
 function eachHook(config, fn) {
+  if (config && config._toml) {
+    for (const entry of config._toml.entries) {
+      const hook = tomlEntryHook(entry.fields);
+      fn(hook, tomlField(entry.fields, "event"), null, null, null);
+    }
+    return;
+  }
   for (const { event, groups } of eventArrays(config && config.hooks)) {
     for (const group of groups) {
       if (!group || typeof group !== "object" || !Array.isArray(group.hooks)) continue;
@@ -492,6 +774,12 @@ function stripOurHooks(hooks) {
 
 function stripConfigHooks(config) {
   if (!isPlainObject(config)) return 0;
+  if (config._toml) {
+    const state = config._toml;
+    const before = state.entries.length;
+    state.entries = state.entries.filter(entry => !isOurHook(tomlEntryHook(entry.fields)));
+    return before - state.entries.length;
+  }
   let removed = 0;
   if (isPlainObject(config.hooks)) {
     removed += stripOurHooks(config.hooks);
@@ -599,13 +887,60 @@ const HOOK_SCHEMA_WRITERS = {
     });
     hooks.enabled = true;
     return hooks;
+  },
+  // MiniMax Code: flat hooks.Stop[] like Claude Code, but the user file runs
+  // nothing without a top-level "enabled": true, and the handler schema is
+  // narrower — no statusMessage, and timeout must be an integer 1..10 seconds
+  // (a handler outside that range is rejected and never runs).
+  "command-flat-minimax"(hooks, bash, script, timeoutMs) {
+    if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
+      throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
+    }
+    if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
+    hooks.Stop.push({
+      hooks: [{
+        type: "command",
+        name: "auto-commit",
+        command: hookCommandWorkbuddy(bash, script),
+        timeout: minimaxTimeoutSeconds(timeoutMs)
+      }]
+    });
+    return hooks;
+  },
+  // Kimi Code: a flat `hooks` array in config.toml. The schema is strict
+  // (event / matcher / command / timeout only — one extra key drops the whole
+  // array), so no name or status field is written; the timeout is whole
+  // seconds within 1..600.
+  "toml-array"(state, bash, script, timeoutMs) {
+    state.entries.push({
+      fields: [
+        ["event", "Stop"],
+        ["command", hookCommandKimi(bash, script, "kimi")],
+        ["timeout", Math.min(600, Math.max(1, Math.round(timeoutMs / 1000)))]
+      ]
+    });
+    return state;
   }
 };
 
-function ensureStopHook(config, bash, script, timeoutMs, agent) {
+// MiniMax rejects a handler whose timeout is not an integer 1..10, and all
+// handlers of one event share a 15 s budget, so the default 30 s cannot be
+// written as-is. Clamp instead of failing: the hook itself needs far less.
+function minimaxTimeoutSeconds(timeoutMs) {
+  return Math.min(10, Math.max(1, Math.round(timeoutMs / 1000)));
+}
+
+function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
   const profile = getAgentProfile(agent) || AGENT_PROFILES[FALLBACK_AGENT];
   const writer = HOOK_SCHEMA_WRITERS[profile.hookSchema];
   if (!writer) throw new Error("Unknown hook schema: " + profile.hookSchema);
+  if (profile.configFormat === "toml") {
+    const state = config && config._toml;
+    if (!state) throw new Error("Config root is not a Kimi TOML document; refusing to modify it");
+    tomlGuard(state, "(config)");
+    stripConfigHooks(config);
+    return writer(state, bash, script, timeoutMs);
+  }
   if (profile.hookSchema === "named-flat") {
     if (!isPlainObject(config)) {
       throw new Error("Config root is not a JSON object; refusing to modify it");
@@ -619,7 +954,14 @@ function ensureStopHook(config, bash, script, timeoutMs, agent) {
   }
   if (!config.hooks) config.hooks = {};
   stripOurHooks(config.hooks);
-  return writer(config.hooks, bash, script, timeoutMs);
+  const result = writer(config.hooks, bash, script, timeoutMs);
+  // MiniMax runs nothing from the user file unless the document itself is
+  // enabled; the project file ignores both switch fields and is gated by the
+  // app's own per-project enablement state instead.
+  if (profile.hookSchema === "command-flat-minimax" && scope !== "workspace") {
+    config.enabled = true;
+  }
+  return result;
 }
 
 function winSlashPath(p) {
@@ -647,8 +989,25 @@ function hookCommandAgy(bash, script) {
   return '"' + b + '" "' + s + '"';
 }
 
+// Kimi Code runs the command through its host process spawn with shell:true,
+// which is cmd.exe on Windows. A POSIX path (/c/...) is not resolvable there
+// and an unquoted path with a space breaks, so the Windows form uses
+// forward-slash native paths and always quotes them. The `set ... &&` prefix
+// exports the agent id: Kimi hands hook processes the parent environment
+// without a session marker, so the hook would otherwise report "unknown".
+function hookCommandKimi(bash, script, agent) {
+  const b = winSlashPath(bash);
+  const s = winSlashPath(script);
+  if (process.platform !== "win32") {
+    return "AUTOCOMMIT_AGENT=" + agent + ' "' + b + '" "' + s + '"';
+  }
+  return 'set "AUTOCOMMIT_AGENT=' + agent + '" && call "' + b + '" "' + s + '"';
+}
+
 function hookCommandForAgent(agent, bash, script) {
-  return agent === "agy" ? hookCommandAgy(bash, script) : hookCommandWorkbuddy(bash, script);
+  if (agent === "agy") return hookCommandAgy(bash, script);
+  if (agent === "kimi") return hookCommandKimi(bash, script, agent);
+  return hookCommandWorkbuddy(bash, script);
 }
 
 function findBash(agent) {
@@ -657,6 +1016,13 @@ function findBash(agent) {
   if (agent === "workbuddy") {
     const bundled = process.env.CODEBUDDY_CODE_GIT_BASH_PATH;
     if (bundled && isFile(bundled)) return path.resolve(bundled);
+  }
+  // Kimi Code ships its own Git Bash and exports it as KIMI_SHELL_PATH.
+  if (agent === "kimi") {
+    const bundled = process.env.KIMI_SHELL_PATH;
+    if (bundled && /(^|[\\/])bash(\.exe)?$/i.test(bundled) && isFile(bundled)) {
+      return path.resolve(bundled);
+    }
   }
   // Claude Code exports the bash it uses for hook commands (and points SHELL at
   // it in Git Bash mode); Qoder likewise points SHELL at its bundled Git Bash.
@@ -859,10 +1225,10 @@ function takeInstallState(configFile, agent) {
   return { state, entry };
 }
 
-function installStatusIn(file) {
+function installStatusIn(file, format) {
   if (!fs.existsSync(file)) return false;
   try {
-    return countOurHooks(readConfig(file).data) > 0;
+    return countOurHooks(readConfig(file, format).data) > 0;
   } catch {
     return null;
   }
@@ -1286,15 +1652,16 @@ function hookSummary(hook) {
 
 // Only exports consumed by scripts/*.cjs or tests/*.test.cjs are listed.
 module.exports = {
-  SKILL_ROOT, ASSET_DIR, ASSET_FILES, FALLBACK_AGENT,
+  SKILL_ROOT, ASSET_DIR, ASSET_FILES, FALLBACK_AGENT, AGENTS,
   skillInstallDir, userConfigFile, readUserConfig, maskSecret, normalizeModels,
   validateConfigValue, writeUserConfig, effectiveConfig, USER_CONFIG_KNOWN_KEYS,
   resolveKeyFile, normalizeKeyFile, keyFileStatus, KEY_FILE_MAX_BYTES,
   compareDirs, resolveSourceDir,
   parseArgs, detectAgent, projectDir,
   installDir, installScript, installHelper, stateFile,
-  configPath, otherConfigPath, readConfig, writeConfig, isFile,
-  previousEnabledValue, mergedSettingsFiles, claudeDisableFlags,
+  configPath, otherConfigPath, configFormat, readConfig, writeConfig, isFile,
+  previousEnabledValue, restoreEnabledValue, configIsEmpty,
+  mergedSettingsFiles, claudeDisableFlags,
   countOurHooks, countAllHooks, findOurHook, namedHookEnabled, stripConfigHooks,
   ensureStopHook, hookCommandForAgent, findBash, toPosixPath, installAssets,
   readState, writeState, readLastRun, isoLocal,

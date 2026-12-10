@@ -19,8 +19,7 @@ function purgeIfUnused(opts, state) {
     const status = lib.installStatusIn(file);
     if (status === true) { stillInstalled = true; break; }
     if (status === null) unknown = true;
-  }
-  if (stillInstalled) return false;
+  }  if (stillInstalled) return false;
   if (unknown) {
     console.error("Warning: a config file could not be parsed; leaving " +
       lib.installDir(opts.agent) + " in place. Remove it manually if no hook uses it.");
@@ -43,7 +42,7 @@ function main() {
       "Usage: node uninstall.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy|qoder",
+      "  --agent zcode|workbuddy|claude|agy|qoder|kimi|minimax",
       "                           Target agent's config format (default: zcode)",
       "  --scope workspace|user   Config scope (default: user)",
       "  --project <dir>          Workspace root (default: CODEBUDDY_PROJECT_DIR /",
@@ -59,7 +58,7 @@ function main() {
 
   const cfgPath = lib.configPath(opts);
   const wasPaused = !!lib.readPause(opts.agent);
-  const { exists, data } = lib.readConfig(cfgPath);
+  const { exists, data } = lib.readConfig(cfgPath, lib.configFormat(opts));
   if (!exists) {
     report(opts, {
       removed: 0,
@@ -71,7 +70,6 @@ function main() {
     return;
   }
 
-  const hooks = data.hooks;
   const removed = lib.stripConfigHooks(data);
   if (!removed) {
     report(opts, {
@@ -85,23 +83,21 @@ function main() {
   }
 
   const { state, entry } = lib.takeInstallState(cfgPath, opts.agent);
-  if (entry && hooks && typeof hooks === "object" && !Array.isArray(hooks)) {
-    if (entry.previousEnabled === "missing") delete hooks.enabled;
-    else hooks.enabled = entry.previousEnabled;
-  }
-  if (hooks && typeof hooks === "object" && hooks.events &&
-      typeof hooks.events === "object" && Object.keys(hooks.events).length === 0) {
-    delete hooks.events;
-  }
-  if (hooks && typeof hooks === "object" && Object.keys(hooks).length === 0) {
-    delete data.hooks;
+  if (entry) lib.restoreEnabledValue(data, entry.previousEnabled, opts.agent);
+  const hooks = data.hooks;
+  if (hooks && typeof hooks === "object" && !Array.isArray(hooks)) {
+    if (hooks.events && typeof hooks.events === "object" &&
+        Object.keys(hooks.events).length === 0) {
+      delete hooks.events;
+    }
+    if (Object.keys(hooks).length === 0) delete data.hooks;
   }
 
   let backup = "";
   let pauseCleared = false;
   if (!opts.dryRun) {
     const createdByUs = entry && entry.configExisted === false;
-    if (createdByUs && Object.keys(data).length === 0) {
+    if (createdByUs && lib.configIsEmpty(data)) {
       fs.rmSync(cfgPath, { force: true });
     } else {
       backup = lib.writeConfig(cfgPath, data, opts.agent);
@@ -121,7 +117,9 @@ function main() {
     pauseWouldClear: opts.dryRun && wasPaused,
     purged: purgeIfUnused(opts, state),
     dryRun: opts.dryRun,
-    previousEnabled: entry && opts.agent !== "agy" ? entry.previousEnabled : null
+    previousEnabled: entry && opts.agent !== "agy" && opts.agent !== "kimi"
+      ? entry.previousEnabled
+      : null
   });
 }
 
@@ -144,10 +142,11 @@ function report(opts, result) {
     " auto-commit Stop hook entr" + (result.removed === 1 ? "y" : "ies") +
     " from " + result.configPath + ".");
   if (result.backup) console.log("  backup : " + result.backup);
+  const flag = opts.agent === "minimax" ? "enabled" : "hooks.enabled";
   if (result.previousEnabled === "missing") {
-    console.log("  hooks.enabled removed (it was not set before install)");
+    console.log("  " + flag + " removed (it was not set before install)");
   } else if (result.previousEnabled !== null) {
-    console.log("  hooks.enabled restored to: " + String(result.previousEnabled));
+    console.log("  " + flag + " restored to: " + String(result.previousEnabled));
   }
   if (result.pauseCleared) {
     console.log("  pause  : removed the pause marker");

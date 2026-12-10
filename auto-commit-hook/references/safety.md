@@ -40,11 +40,11 @@ The full behaviour list behind the short summary in `SKILL.md`.
   `<git-dir>/auto-commit.lock`; a stale lock left by a killed hook is reclaimed
   on the next turn.
 - A host re-enters `Stop` after another Stop hook blocks the turn and marks
-  that payload `stop_hook_active: true` (Claude Code, Qoder, WorkBuddy) or
-  `continuationActive: true` (Antigravity); such events are skipped so
-  checkpoints cover completed turns only. The check is field-driven and applies
-  to every agent that reports either field; hosts that omit them are
-  unaffected.
+  that payload `stop_hook_active: true` (Claude Code, Qoder, WorkBuddy, Kimi
+  Code, MiniMax Code) or `continuationActive: true` (Antigravity); such events
+  are skipped so checkpoints cover completed turns only. The check is
+  field-driven and applies to every agent that reports either field; hosts that
+  omit them are unaffected.
 - The message helper only talks to the manually configured LLM endpoint
   (`url` + a key (literal or key file) + `model` in `config.json` /
   `AUTOCOMMIT_LLM_*`). It reads the key from `key`/`AUTOCOMMIT_LLM_KEY` or the
@@ -52,8 +52,18 @@ The full behaviour list behind the short summary in `SKILL.md`.
   config files or CLI login, and runs no subprocess. The agent must never read
   the key file's contents.
 - Workspace config lives under `.zcode/` (ZCode), `.qoder/settings.local.json`
-  (Qoder) or `.agents/hooks.json` (Antigravity). If that config file is not
-  ignored, the auto-commit hook will commit it itself.
+  (Qoder), `.agents/hooks.json` (Antigravity) or `.minimax/hooks.json`
+  (MiniMax Code). If that config file is not ignored, the auto-commit hook will
+  commit it itself.
+- Kimi Code has no workspace hook file at all: the hook is registered in
+  `~/.kimi-code/config.toml` (user scope only). That file also holds Kimi's
+  providers and API keys, so the installer never re-serializes it — it cuts the
+  `[[hooks]]` blocks out of the raw text and re-appends them, leaving every other
+  byte untouched, and backs the file up first.
+- MiniMax Code's project file (`.minimax/hooks.json`) lives in the repository
+  and is committed with the code, so it must never carry a secret; the handler
+  only names a bash path. Its project hooks stay off until the user enables them
+  in Settings → Hooks → Project.
 - Claude Code and Qoder merge hooks from user settings, project
   `settings.json` and project `settings.local.json` (under `.claude/` /
   `.qoder/`); every registered copy runs. Register the hook

@@ -18,6 +18,9 @@ when no model is available). Excludes obvious sensitive files and always exits
 `git` and `bash` (Git Bash on Windows); `run.sh` discovers Node or the agent's
 real Electron executable automatically.
 
+Supported hosts: ZCode, WorkBuddy, Claude Code, Antigravity (`agy`), Qoder,
+Kimi Code (`kimi`) and MiniMax Code (`minimax`). `--agent` overrides detection.
+
 ## Rules
 
 - **Check live state first**: run `bash <skill-dir>/scripts/run.sh status --all`
@@ -39,9 +42,11 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
 - **Install / refresh hook**: `install`
   - `--scope user|workspace` (default `user`, all repos; `workspace` uses
     session project/cwd or `--project <dir>`). Installing both scopes commits
-    twice per turn and is refused unless `--force`.
+    twice per turn and is refused unless `--force`. Kimi Code has no project
+    hook file, so `--agent kimi --scope workspace` is refused.
   - `--agent <agent>` overrides host detection; `--config <file>`,
-    `--timeout <ms>` (default 30000), `--dry-run`.
+    `--timeout <ms>` (default 30000), `--dry-run`. MiniMax Code rejects a
+    handler timeout above 10 s, so its install clamps to 10 s and says so.
   - A successful install is only half the request: then make the endpoint
     offer in [Offer configuration after install](#offer-configuration-after-install).
 - **Inspect & diagnose**:
@@ -161,6 +166,12 @@ per key.
   log path and consult [troubleshooting](references/troubleshooting.md) instead
   of reinstalling. If `workspace` resolved to `<skill-dir>`, rerun from the
   target repo or pass `--project <dir>`.
+- Two hosts need a word the user must act on: MiniMax Code keeps **project**
+  hooks off until they are turned on in Settings → Hooks → Project (设置 → 钩子
+  → 项目), and Kimi Code has no project scope at all. Say so in the user's
+  language after installing, and consult
+  [troubleshooting](references/troubleshooting.md) for the per-host schema
+  limits before explaining why something did not run.
 
 ## References
 

@@ -140,6 +140,42 @@ git -C /path/to/repo log -1
   bundled Git Bash. AI commit messages require the manual endpoint in
   `config.json` (`--url`/`--key-file`/`--model`) or `AUTOCOMMIT_LLM_*`. Without one,
   commits succeed with the `chore: update ...` file-list fallback.
+- **Kimi Code**: pass `--agent kimi`. Kimi registers hooks through a `hooks`
+  array in `~/.kimi-code/config.toml` (`$KIMI_CODE_HOME`), so **user scope only** —
+  its project-level `.kimi-code/local.toml` understands
+  `workspace.additional_dir` and nothing else, and `--scope workspace` is
+  refused. The installer edits that file textually: every `[[hooks]]` block is
+  cut out and the survivors plus ours are re-appended, so providers, models and
+  keys are never re-serialized. Kimi's entry schema is strict — `event`,
+  `matcher`, `command`, `timeout` (whole seconds, 1–600) and nothing else, since
+  one unknown key makes Kimi drop the whole array — and the installer refuses a
+  file it cannot edit safely (an inline `hooks = [...]` array, or a non-scalar
+  value inside a block) rather than guess. The command runs through Kimi's host
+  process with `shell: true`, which is `cmd.exe` on Windows, so it is written
+  with quoted forward-slash native paths and an `AUTOCOMMIT_AGENT=kimi` prefix:
+  Kimi hands hook processes the parent environment without a session marker, so
+  the prefix is what keeps `status` from reporting `unknown`. The `Stop` payload
+  carries `response_text` (the final reply), `cwd`, `transcript_path` and
+  `stop_hook_active`; the hook takes the workspace from `cwd` because Kimi
+  exports no project variable to hooks. Kimi watches `config.toml`, so a new
+  entry is picked up without a restart and applies from the next turn.
+- **MiniMax Code**: pass `--agent minimax` (user scope writes
+  `~/.minimax/hooks.json`, or `$MINIMAX_DATA_DIR`; workspace scope writes
+  `<project>/.minimax/hooks.json`). The schema is Claude-compatible but
+  narrower: a handler needs `type: "command"` and an integer `timeout` of 1–10
+  seconds — anything outside that range makes MiniMax reject the handler, so the
+  installer clamps the default 30 s down to 10 s and reports it. The user file
+  runs nothing unless it carries a top-level `"enabled": true` (install adds it
+  and uninstall puts the previous value back); the **project file ignores both
+  switch fields** and stays off until the user turns it on in Settings → Hooks →
+  Project (设置 → 钩子 → 项目). All handlers of one event share a 15 s budget and
+  the process group is killed on timeout, so the hook defaults
+  `AUTOCOMMIT_AI_TOTAL_MS=6000` / `AUTOCOMMIT_AI_TIMEOUT_MS=4000` for this host
+  when neither is set explicitly — an explicit env or `config.json` value still
+  wins, but a budget above 10 s means the commit is killed before it happens.
+  The hook environment carries `MINIMAX_PROJECT_DIR` and `CLAUDE_PROJECT_DIR`
+  (both the workspace) but never `CLAUDECODE`, and the `Stop` payload carries
+  `last_assistant_message` and `stop_hook_active`.
 - **Mixed agents**: the hook scripts detect their host at runtime (env-var
   prefixes), so the same install works under any supported host; `--agent` only
   selects where the hook is registered and in which format.

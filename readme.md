@@ -1,6 +1,6 @@
 # auto-commit-hook
 
-给 ZCode、WorkBuddy、Claude Code、Antigravity (agy)、Qoder 用的 git 检查点 skill。每个 agent 回合结束，它把工作区变更提交一次：Conventional Commits 主题，正文由 AI 生成；模型不可用时退回本地规则。`.env`、密钥这类敏感文件会被排除在提交外。任何情况下都不阻塞回合。
+给 ZCode、WorkBuddy、Claude Code、Antigravity (agy)、Qoder、Kimi Code、MiniMax Code 用的 git 检查点 skill。每个 agent 回合结束，它把工作区变更提交一次：Conventional Commits 主题，正文由 AI 生成；模型不可用时退回本地规则。`.env`、密钥这类敏感文件会被排除在提交外。任何情况下都不阻塞回合。
 
 ## 安装 skill
 
@@ -36,7 +36,7 @@ agent 会先请求执行权限，确认后即完成安装。Windows 下 agent �
 | 步骤 | 需要什么 |
 |---|---|
 | 安装 skill | bash + curl + tar（方式一、方式三）或 git（方式二）。Windows 用 Git Bash，macOS 用自带 bash |
-| 启用 hook | `bash scripts/run.sh install`。它会自动找可用的 node，没有的话再找 ZCode、CodeBuddy、WorkBuddy 的 Electron 主程序，Windows 和 macOS 的安装路径都会探测；另外需要 git + bash |
+| 启用 hook | `bash scripts/run.sh install`。它会自动找可用的 node，没有的话再找 ZCode、CodeBuddy、WorkBuddy、Kimi Code、MiniMax Code 的 Electron 主程序，Windows 和 macOS 的安装路径都会探测；另外需要 git + bash |
 | 运行 hook（每回合） | git + bash。AI 提交信息要手动配好端点：`config --url --model --key-file <文件>`，key 也可以来自 `AUTOCOMMIT_LLM_KEY*` 环境变量。没配置或调用失败时，提交信息退回文件列表式 `chore:` |
 
 ## 目录结构

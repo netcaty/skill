@@ -45,9 +45,11 @@ while IFS='|' read -r name vars && [ -n "$name" ]; do
 done <<'EOF'
 workbuddy|WORKBUDDY_PRODUCT_NAME
 zcode|ZCODE_SESSION_ID
+kimi|KIMI_CODE_SESSION_ID KIMI_SESSION_ID
 claude|CLAUDECODE
 qoder|QODER_PROJECT_DIR QODER_CLI
 agy|ANTIGRAVITY_CONVERSATION_ID
+minimax|MINIMAX_PROJECT_DIR MAVIS_PROJECT_DIR
 codebuddy|CODEBUDDY_HOST CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT
 EOF
 if [ "$agent" = "unknown" ] && [ -n "${AUTOCOMMIT_AGENT:-}" ]; then
@@ -239,7 +241,7 @@ resolve_runtime() {
     set_runtime "${AUTOCOMMIT_NODE:-}"
   fi
   if [ -z "$runtime" ]; then
-    local bundled_paths zcode_paths workbuddy_paths codebuddy_paths node_paths agent_paths bundle cand cand_exec
+    local bundled_paths zcode_paths workbuddy_paths codebuddy_paths kimi_paths minimax_paths node_paths agent_paths bundle cand cand_exec
     bundled_paths=(
       "${ZCODE_NODE_FALLBACK_EXEC_PATH:-}"
     )
@@ -259,6 +261,16 @@ EOF
     codebuddy_paths=(
       "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
     )
+    # Kimi Code and MiniMax Code are Electron apps too: their main executable
+    # doubles as Node under ELECTRON_RUN_AS_NODE=1 (verified against both).
+    kimi_paths=(
+      "${LOCALAPPDATA:-}/Programs/Kimi Code/Kimi Code.exe"
+      "/c/Program Files/Kimi Code/Kimi Code.exe"
+    )
+    minimax_paths=(
+      "${LOCALAPPDATA:-}/Programs/MiniMax Code/MiniMax Code.exe"
+      "/c/Program Files/MiniMax Code/MiniMax Code.exe"
+    )
     for bundle in /Applications/ZCode.app "$HOME/Applications/ZCode.app"; do
       cand_exec=$(app_exec "$bundle") && zcode_paths+=("$cand_exec")
     done
@@ -267,6 +279,12 @@ EOF
     done
     for bundle in /Applications/CodeBuddy.app "$HOME/Applications/CodeBuddy.app"; do
       cand_exec=$(app_exec "$bundle") && codebuddy_paths+=("$cand_exec")
+    done
+    for bundle in "/Applications/Kimi Code.app" "$HOME/Applications/Kimi Code.app"; do
+      cand_exec=$(app_exec "$bundle") && kimi_paths+=("$cand_exec")
+    done
+    for bundle in "/Applications/MiniMax Code.app" "$HOME/Applications/MiniMax Code.app"; do
+      cand_exec=$(app_exec "$bundle") && minimax_paths+=("$cand_exec")
     done
     node_paths=(
       "$HOME/scoop/shims/node.exe"
@@ -282,6 +300,12 @@ EOF
         ;;
       codebuddy:*)
         agent_paths=("${bundled_paths[@]}" "${codebuddy_paths[@]}" "${workbuddy_paths[@]}" "${zcode_paths[@]}")
+        ;;
+      kimi)
+        agent_paths=("${bundled_paths[@]}" "${kimi_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
+        ;;
+      minimax)
+        agent_paths=("${bundled_paths[@]}" "${minimax_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
         ;;
       zcode|*)
         agent_paths=("${bundled_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
@@ -314,11 +338,13 @@ fi
 
 # Resolve the agent's workspace directory: desktop hosts export *_PROJECT_DIR,
 # but Antigravity (agy) starts the hook in the hooks.json folder and passes the
-# agent's cwd and workspacePaths in the stdin payload instead.
-if [ "$agent" = "agy" ]; then
+# agent's cwd and workspacePaths in the stdin payload instead. Kimi Code
+# exports no project variable to hook processes at all, so it always takes the
+# payload path (its cwd is the workspace either way).
+if [ "$agent" = "agy" ] || [ "$agent" = "kimi" ]; then
   project_dir=""
 else
-  project_dir="${ZCODE_PROJECT_DIR:-${WORKBUDDY_PROJECT_DIR:-${CODEBUDDY_PROJECT_DIR:-${QODER_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-}}}}}"
+  project_dir="${ZCODE_PROJECT_DIR:-${WORKBUDDY_PROJECT_DIR:-${CODEBUDDY_PROJECT_DIR:-${QODER_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-${MINIMAX_PROJECT_DIR:-}}}}}}"
 fi
 if [ -z "$project_dir" ] && [ -n "$hook_input" ]; then
   resolve_runtime
@@ -451,6 +477,15 @@ git diff --cached --name-only -z 2>/dev/null > "$changed_file" || true
 git -c core.quotePath=false diff --cached --no-color --no-textconv --no-ext-diff 2>/dev/null | head -c 262144 > "$difffile" || true
 helper_ok=0
 if [ -n "$runtime" ] && [ -f "$helper" ]; then
+  # MiniMax Code caps a handler at 10 s and kills the process group on timeout,
+  # so the default AI budget (13 s per task) would take the commit down with it.
+  # Default the budgets under the cap for that host; an explicit
+  # AUTOCOMMIT_AI_*_MS or config.json value still wins.
+  if [ "$agent" = "minimax" ] && [ -z "${AUTOCOMMIT_AI_TOTAL_MS:-}" ] && [ -z "${AUTOCOMMIT_AI_TIMEOUT_MS:-}" ]; then
+    AUTOCOMMIT_AI_TOTAL_MS=6000
+    AUTOCOMMIT_AI_TIMEOUT_MS=4000
+    export AUTOCOMMIT_AI_TOTAL_MS AUTOCOMMIT_AI_TIMEOUT_MS
+  fi
   printf '%s' "$hook_input" | CHANGED_FILE="$changed_file" DIFF_FILE="$difffile" SENSITIVE_OUT="$sensitive_out" AI_STATUS_OUT="$ai_status" ELECTRON_RUN_AS_NODE=1 "$runtime" "$helper" > "$msgfile" 2>/dev/null
   # The helper writes ai_status last, so a non-empty record means it ran to
   # completion; helper_ok keeps a launcher runtime's log lines out of the message.

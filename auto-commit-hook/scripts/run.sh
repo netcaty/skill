@@ -164,7 +164,11 @@ if [ -z "$runtime" ]; then
     "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
     "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
     "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
+    "${LOCALAPPDATA:-}/Programs/Kimi Code/Kimi Code.exe"
+    "${LOCALAPPDATA:-}/Programs/MiniMax Code/MiniMax Code.exe"
     "/c/Program Files/ZCode/ZCode.exe"
+    "/c/Program Files/Kimi Code/Kimi Code.exe"
+    "/c/Program Files/MiniMax Code/MiniMax Code.exe"
     "$HOME/scoop/shims/node.exe"
     "$HOME/scoop/apps/nodejs-lts/current/node.exe"
     "$HOME/scoop/apps/nodejs/current/node.exe"
@@ -184,6 +188,10 @@ EOF
     exe=$(app_exec "$bundle") && candidates+=("$exe")
   done
   for bundle in /Applications/CodeBuddy.app "$HOME/Applications/CodeBuddy.app"; do
+    exe=$(app_exec "$bundle") && candidates+=("$exe")
+  done
+  for bundle in "/Applications/Kimi Code.app" "$HOME/Applications/Kimi Code.app" \
+                "/Applications/MiniMax Code.app" "$HOME/Applications/MiniMax Code.app"; do
     exe=$(app_exec "$bundle") && candidates+=("$exe")
   done
   for cand in "${candidates[@]}"; do

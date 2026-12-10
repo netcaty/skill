@@ -2,8 +2,9 @@
 // Auto-commit message generator, called by auto-commit.sh.
 //
 // stdin  : Stop hook JSON payload; the agent's final reply comes from
-//          last_assistant_message / lastAssistantMessage, or from the last
-//          assistant text entry of transcript_path / transcriptPath.
+//          last_assistant_message / lastAssistantMessage, from Kimi Code's
+//          response_text, or from the last assistant text entry of
+//          transcript_path / transcriptPath.
 // stdout : the commit message, or nothing (the shell then writes its
 //          file-list fallback).
 // In     : CHANGED_FILE (staged paths, NUL separated), DIFF_FILE (staged diff).
@@ -283,7 +284,8 @@ function lastAssistantFromTranscript(file) {
 function parsePayload(raw) {
   let payload = {};
   try { payload = JSON.parse(String(raw || "{}")) || {}; } catch {}
-  const direct = String(payload.last_assistant_message || payload.lastAssistantMessage || "");
+  const direct = String(payload.last_assistant_message || payload.lastAssistantMessage ||
+    payload.response_text || "");
   if (direct) return direct.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
   const transcript = payload.transcript_path || payload.transcriptPath;
   if (transcript) {

@@ -10,20 +10,27 @@ function inspect(opts, scope, doctor) {
   const installScript = lib.installScript(opts.agent);
   let parsed;
   try {
-    parsed = lib.readConfig(cfgPath);
+    parsed = lib.readConfig(cfgPath, lib.configFormat(local));
   } catch (err) {
     return { agent: opts.agent, scope, project, configPath: cfgPath, error: err.message };
   }
   const data = parsed.data;
   const hook = lib.findOurHook(data);
   const count = lib.countOurHooks(data);
-  const enabled = opts.agent === "agy"
-    ? lib.namedHookEnabled(data)
-    : !!(data.hooks && typeof data.hooks === "object" && data.hooks.enabled === true);
+  // MiniMax keeps the switch at the document root; agy per named spec; the
+  // rest under hooks.enabled. Kimi has no switch at all.
+  let enabled;
+  if (opts.agent === "kimi") enabled = true;
+  else if (opts.agent === "agy") enabled = lib.namedHookEnabled(data);
+  else if (opts.agent === "minimax") enabled = data.enabled === true;
+  else enabled = !!(data.hooks && typeof data.hooks === "object" && data.hooks.enabled === true);
   const pause = lib.readPause(opts.agent);
   // WorkBuddy/Claude/agy hooks carry the bash path inside the command string.
+  // Kimi prefixes the command with an `AUTOCOMMIT_AGENT=...` assignment (or
+  // `set ... && call` on Windows), so the leading token is skipped first.
   const commandBashMatch = hook && hook.type === "command"
-    ? /^(?:call\s+)?(?:"([^"]+)"|([^\s"]+))/.exec(hook.command || "")
+    ? /^(?:set\s+"[^"]*"\s*&&\s*)?(?:call\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)?(?:"([^"]+)"|([^\s"]+))/
+      .exec(hook.command || "")
     : null;
   const commandBash = commandBashMatch ? (commandBashMatch[1] || commandBashMatch[2] || "") : "";
   const bash = hook && hook.type === "process" ? hook.command : commandBash;
@@ -200,7 +207,7 @@ function main() {
       "Usage: node status.cjs [options]",
       "",
       "Options:",
-      "  --agent zcode|workbuddy|claude|agy|qoder",
+      "  --agent zcode|workbuddy|claude|agy|qoder|kimi|minimax",
       "                           Target agent's config format (default: zcode)",
       "  --scope workspace|user   Config scope (default: user)",
       "  --project <dir>          Workspace root (default: CODEBUDDY_PROJECT_DIR /",
@@ -247,6 +254,10 @@ function main() {
         console.log("  enabled: " + result.enabled);
       } else if (result.agent === "agy" && !result.enabled) {
         console.log("  enabled: false (disabled in hooks.json)");
+      } else if (result.agent === "minimax" && !result.enabled) {
+        console.log("  enabled: false (hooks.json has no top-level \"enabled\": true)");
+      } else if (result.agent === "minimax" && result.scope === "workspace") {
+        console.log("  enabled: turn it on in Settings -> Hooks -> Project");
       }
       if (result.hook && result.hook.type === "process") {
         console.log("  hook   : " + result.hook.command + " " + JSON.stringify(result.hook.args));
