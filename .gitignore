@@ -24,3 +24,6 @@ auto-commit-hook/hooks/*.tmp.*
 # 用户配置（可能含 API key），只在安装目录使用，绝不进仓库
 auto-commit-hook/config.json
 auto-commit-hook/config.json.tmp-*
+
+# MiniMax hook 诊断脚本与 dump 输出（含真实环境变量/token），不进仓库
+diag/

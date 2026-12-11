@@ -173,10 +173,10 @@ git -C /path/to/repo log -1
   and uninstall puts the previous value back); the **project file ignores both
   switch fields** and stays off until the user turns it on in Settings → Hooks →
   Project (设置 → 钩子 → 项目). All handlers of one event share a 15 s budget and
-  the process group is killed on timeout, so the hook defaults
-  `AUTOCOMMIT_AI_TOTAL_MS=6000` / `AUTOCOMMIT_AI_TIMEOUT_MS=4000` for this host
-  when neither is set explicitly — an explicit env or `config.json` value still
-  wins, but a budget above 10 s means the commit is killed before it happens.
+  the process group is killed on timeout, so keep the AI budget
+  (`AUTOCOMMIT_AI_TOTAL_MS` / `AUTOCOMMIT_AI_TIMEOUT_MS`, default 13 s/8 s per
+  task) under the handler's own 10 s `timeout` on this host — set it via
+  `run.sh config --set` or the env, or the commit gets killed with the AI call.
   The hook environment carries `MINIMAX_PROJECT_DIR` and `CLAUDE_PROJECT_DIR`
   (both the workspace) but never `CLAUDECODE`, and the `Stop` payload carries
   `last_assistant_message` and `stop_hook_active`.

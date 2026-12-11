@@ -485,15 +485,6 @@ git diff --cached --name-only -z 2>/dev/null > "$changed_file" || true
 git -c core.quotePath=false diff --cached --no-color --no-textconv --no-ext-diff 2>/dev/null | head -c 262144 > "$difffile" || true
 helper_ok=0
 if [ -n "$runtime" ] && [ -f "$helper" ]; then
-  # MiniMax Code caps a handler at 10 s and kills the process group on timeout,
-  # so the default AI budget (13 s per task) would take the commit down with it.
-  # Default the budgets under the cap for that host; an explicit
-  # AUTOCOMMIT_AI_*_MS or config.json value still wins.
-  if [ "$agent" = "minimax" ] && [ -z "${AUTOCOMMIT_AI_TOTAL_MS:-}" ] && [ -z "${AUTOCOMMIT_AI_TIMEOUT_MS:-}" ]; then
-    AUTOCOMMIT_AI_TOTAL_MS=6000
-    AUTOCOMMIT_AI_TIMEOUT_MS=4000
-    export AUTOCOMMIT_AI_TOTAL_MS AUTOCOMMIT_AI_TIMEOUT_MS
-  fi
   printf '%s' "$hook_input" | CHANGED_FILE="$changed_file" DIFF_FILE="$difffile" SENSITIVE_OUT="$sensitive_out" AI_STATUS_OUT="$ai_status" ELECTRON_RUN_AS_NODE=1 "$runtime" "$helper" > "$msgfile" 2>/dev/null
   # The helper writes ai_status last, so a non-empty record means it ran to
   # completion; helper_ok keeps a launcher runtime's log lines out of the message.
