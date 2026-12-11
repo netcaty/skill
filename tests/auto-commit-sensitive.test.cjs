@@ -117,8 +117,8 @@ test("deterministic scan flags a private key even with AI disabled", async () =>
   const dir = tmp();
   const c = scanCase(dir, ["config/keys.txt"], "config/keys.txt", [PRIVATE_KEY]);
 
-  const res = await runHelper(c.args, undefined, 30000, c.env,
-    JSON.stringify({ last_assistant_message: "加了一个配置文件" }));
+  const res = await runHelper(c.args,
+    JSON.stringify({ last_assistant_message: "加了一个配置文件" }), 30000, c.env);
 
   assert.strictEqual(res.code, 0, res.stderr);
   assert.deepStrictEqual(readOut(c.out), ["config/keys.txt"]);
@@ -141,8 +141,8 @@ test("noAiScreen disables only the model screen, not the deterministic scan", as
   c.env.AUTOCOMMIT_NO_AI = "0";
   c.env.AUTOCOMMIT_NO_AI_SCREEN = "1";
 
-  const res = await runHelper(c.args, undefined, 30000, c.env,
-    JSON.stringify({ last_assistant_message: "加了一个配置文件" }));
+  const res = await runHelper(c.args,
+    JSON.stringify({ last_assistant_message: "加了一个配置文件" }), 30000, c.env);
 
   assert.strictEqual(res.code, 0, res.stderr);
   assert.deepStrictEqual(readOut(c.out), ["config/keys.txt"],
@@ -162,7 +162,7 @@ test("screening still runs when the final message is empty", async () => {
   // still runs; the missing manual endpoint keeps this offline.
   delete c.env.AUTOCOMMIT_NO_AI;
 
-  const res = await runHelper(c.args, undefined, 30000, c.env, JSON.stringify({}));
+  const res = await runHelper(c.args, JSON.stringify({}), 30000, c.env);
 
   assert.strictEqual(res.code, 0, res.stderr);
   // No draft and no message: the shell writes the placeholder after the gate.
@@ -179,8 +179,8 @@ test("non-ASCII diff headers resolve to the exact staged path", async () => {
   const repoPath = "中文/配置.txt";
   const c = scanCase(dir, [repoPath], repoPath, ["token = \"" + AWS_KEY + "\""]);
 
-  const res = await runHelper(c.args, undefined, 30000, c.env,
-    JSON.stringify({ last_assistant_message: "更新配置" }));
+  const res = await runHelper(c.args,
+    JSON.stringify({ last_assistant_message: "更新配置" }), 30000, c.env);
 
   assert.strictEqual(res.code, 0, res.stderr);
   assert.deepStrictEqual(readOut(c.out), [repoPath]);
@@ -262,8 +262,8 @@ test("HTTP screening is a separate request with its own budget", async () => {
       "--sensitive", env.SENSITIVE_OUT,
       "--ai-status", env.AI_STATUS_OUT
     ];
-    const res = await runHelper(args, undefined, 30000, env,
-      JSON.stringify({ last_assistant_message: "修复了解析边界" }));
+    const res = await runHelper(args,
+      JSON.stringify({ last_assistant_message: "修复了解析边界" }), 30000, env);
 
     assert.strictEqual(res.code, 0, res.stderr);
     assert.strictEqual(requests.length, 2, "one message call and one screening call");
@@ -351,8 +351,8 @@ test("OpenAI-style calls disable reasoning and retry a strict body", async () =>
       "--sensitive", env.SENSITIVE_OUT,
       "--ai-status", env.AI_STATUS_OUT
     ];
-    const res = await runHelper(args, undefined, 30000, env,
-      JSON.stringify({ last_assistant_message: "修复了解析边界" }));
+    const res = await runHelper(args,
+      JSON.stringify({ last_assistant_message: "修复了解析边界" }), 30000, env);
 
     assert.strictEqual(res.code, 0, res.stderr);
     assert.match(res.stdout, /^fix: 修好解析边界/);

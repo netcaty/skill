@@ -2,7 +2,7 @@
 # Runner for this skill's Node scripts: `bash scripts/run.sh <command> [args]`
 # maps <command> to scripts/<command>.cjs and runs it with a discovered Node
 # runtime (see --help). The discovery list mirrors the JavaScript-runtime block
-# in hooks/auto-commit.sh; keep the two in sync when an agent moves its install.
+# in hooks/auto-commit.cjs; keep the two in sync when an agent moves its install.
 set -u
 
 # Git-Bash launchers may start with a Windows-only PATH; coreutils, cygpath and

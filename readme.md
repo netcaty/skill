@@ -37,7 +37,7 @@ agent 会先请求执行权限，确认后即完成安装。Windows 下 agent �
 |---|---|
 | 安装 skill | bash + curl + tar（方式一、方式三）或 git（方式二）。Windows 用 Git Bash，macOS 用自带 bash |
 | 启用 hook | `bash scripts/run.sh install`|
-| 运行 hook（每回合） | git + bash。AI 提交信息要手动配好端点：`config --url --model --key-file <文件>`，key 也可以来自 `AUTOCOMMIT_LLM_KEY*` 环境变量。没配置或调用失败时，提交信息退回文件列表式 `chore:` |
+| 运行 hook（每回合） | git + node（安装时把 node 路径写进注册命令）。AI 提交信息要手动配好端点：`config --url --model --key-file <文件>`，key 也可以来自 `AUTOCOMMIT_LLM_KEY*` 环境变量。没配置或调用失败时，提交信息退回文件列表式 `chore:` |
 
 ## 目录结构
 
@@ -46,10 +46,10 @@ auto-commit-hook/            ← skill 本体（即安装到 ~/.agents/skills/ �
 ├── SKILL.md                 ← skill 说明与常用命令
 ├── references/              ← 详细文档：环境变量、排错、安全
 ├── hooks/
-│   ├── auto-commit.sh       ← Stop hook：守卫、暂存、提交，永远 exit 0
+│   ├── auto-commit.cjs      ← Stop hook（Node 脚本）：守卫、暂存、提交，永远 exit 0
 │   └── auto-commit-msg.cjs  ← 把 agent 最终回复转成 Conventional Commits 信息
 └── scripts/
-    ├── lib.cjs              ← 配置合并、hook 检测、bash 探测、暂停标记
+    ├── lib.cjs              ← 配置合并、hook 注册与识别、暂停标记
     ├── install.cjs / uninstall.cjs / disable.cjs / enable.cjs / status.cjs / config.cjs
     └── run.sh               ← 脚本运行器：自动发现 node / agent Electron，子命令 install / uninstall / disable / enable / status / config
 install.sh                   ← 本文件所在的一键安装脚本

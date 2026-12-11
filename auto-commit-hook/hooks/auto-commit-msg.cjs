@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Auto-commit message generator, called by auto-commit.sh.
+// Auto-commit message generator, called by auto-commit.cjs.
 //
 // stdin  : Stop hook JSON payload; the agent's final reply comes from
 //          last_assistant_message / lastAssistantMessage, from Kimi Code's

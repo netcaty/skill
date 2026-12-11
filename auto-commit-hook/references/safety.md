@@ -62,7 +62,7 @@ The full behaviour list behind the short summary in `SKILL.md`.
   byte untouched, and backs the file up first.
 - MiniMax Code's project file (`.minimax/hooks.json`) lives in the repository
   and is committed with the code, so it must never carry a secret; the handler
-  only names a bash path. Its project hooks stay off until the user enables them
+  carries the node path and `--agent <id>` as arguments. Its project hooks stay off until the user enables them
   in Settings → Hooks → Project.
 - Claude Code and Qoder merge hooks from user settings, project
   `settings.json` and project `settings.local.json` (under `.claude/` /

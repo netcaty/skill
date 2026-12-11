@@ -55,7 +55,6 @@ never block a turn. `config --set` rejects invalid explicit input instead.
 | `AUTOCOMMIT_INSTALL_DIR` / `_ARCHIVE` / `_MODE` | `install.sh` staging (read before `config.json` exists) |
 | `AUTOCOMMIT_NODE` | Node runtime for `run.sh` and the hook (skips probing) |
 | `AUTOCOMMIT_AGENT` (set by the caller) | scopes `run.sh` / hook runtime probing to that host's own app executable |
-| `AUTOCOMMIT_BASH` | bash executable registered in the hook |
 | `AUTOCOMMIT_NO_SKILL_LINK=1` | skip the agent skill links in `install.sh` |
 | `AUTOCOMMIT_NOTIFY_STDOUT=1` | force the failure-notification JSON channel (testing) |
 | `AUTOCOMMIT_STATE_DIR` | state/log directory (testing) |

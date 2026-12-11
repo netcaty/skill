@@ -14,9 +14,10 @@ when no model is available). Excludes obvious sensitive files and always exits
 0 so it never blocks a turn.
 
 `<skill-dir>` is the directory containing this `SKILL.md` (default
-`~/.agents/skills/auto-commit-hook` or `$AUTOCOMMIT_INSTALL_DIR`). Requires
-`git` and `bash` (Git Bash on Windows); `run.sh` discovers Node or the agent's
-real Electron executable automatically.
+`~/.agents/skills/auto-commit-hook` or `$AUTOCOMMIT_INSTALL_DIR`). The hook
+itself (`hooks/auto-commit.cjs`) is a plain Node script: it needs `git` and a
+`node` on PATH (the installer registers the exact node binary it runs under);
+`run.sh` still needs bash to launch the management commands.
 
 Supported hosts (the `--agent` value each one passes): ZCode (`zcode`),
 WorkBuddy (`workbuddy`), Claude Code (`claude`), Antigravity (`agy`), Qoder

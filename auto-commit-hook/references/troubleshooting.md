@@ -44,7 +44,7 @@ No model call is made with `AUTOCOMMIT_NO_AI=1`:
 ```bash
 printf '%s' '{"last_assistant_message":"test"}' \
   | ZCODE_PROJECT_DIR=/path/to/repo AUTOCOMMIT_NO_AI=1 \
-    "<bash>" "$HOME/.zcode/hooks/auto-commit/auto-commit.sh"
+    node "$HOME/.zcode/hooks/auto-commit/auto-commit.cjs" --agent zcode
 git -C /path/to/repo log -1
 ```
 
@@ -55,7 +55,7 @@ and falls back to the transcript's last assistant text entry:
 ```bash
 printf '%s' '{"transcript_path":"/path/to/transcript.jsonl","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"test"}' \
   | CLAUDE_PROJECT_DIR=/path/to/repo AUTOCOMMIT_NO_AI=1 \
-    "<bash>" "$HOME/.claude/hooks/auto-commit/auto-commit.sh"
+    node "$HOME/.claude/hooks/auto-commit/auto-commit.cjs" --agent claude
 git -C /path/to/repo log -1
 ```
 
@@ -66,7 +66,7 @@ stdout):
 ```bash
 printf '%s' '{"cwd":"/path/to/repo","workspacePaths":["/path/to/repo"],"transcriptPath":"/path/to/transcript_full.jsonl","hookEventName":"Stop","continuationActive":false}' \
   | ANTIGRAVITY_CONVERSATION_ID=manual AUTOCOMMIT_NO_AI=1 \
-    "<bash>" "$HOME/.gemini/hooks/auto-commit/auto-commit.sh"
+    node "$HOME/.gemini/hooks/auto-commit/auto-commit.cjs" --agent agy
 git -C /path/to/repo log -1
 ```
 
@@ -121,7 +121,7 @@ git -C /path/to/repo log -1
   the hook timeout; the installer's default is 30 s). If nothing commits, check
   that the project is trusted, no merged settings file sets `disableAllHooks` /
   `allowManagedHooksOnly` (`status --doctor` reports them), and the registered
-  bash path still exists.
+  node path still exists (`status --doctor` checks it).
 - **Antigravity (`agy`)**: pass `--agent agy` (workspace scope writes
   `.agents/hooks.json`; user scope writes `~/.gemini/config/hooks.json`).
   Antigravity runs hooks with the process working directory set to the folder
