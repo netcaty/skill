@@ -28,10 +28,9 @@ function main() {
   const project = lib.projectDir(opts);
   const cfgPath = lib.configPath(opts);
   const format = lib.configFormat(opts);
-  const bash = lib.findBash(opts.agent);
-  if (!bash) {
-    throw new Error("bash not found. Install Git for Windows (it includes bash) or set AUTOCOMMIT_BASH.");
-  }
+  // The hook itself is a Node script: the runtime that runs this installer is
+  // the runtime the registration gets. No bash, no env-var plumbing.
+  const node = lib.hookNodePath();
 
   const other = lib.otherConfigPath(opts);
   // Claude Code and Qoder merge user settings and both project files, so check
@@ -55,11 +54,11 @@ function main() {
   const lastRun = lib.readLastRun(opts.agent);
   const paused = lib.readPause(opts.agent);
   const script = lib.installScript(opts.agent);
-  // ZCode takes the script as a POSIX argv entry (safe on Windows); the other
-  // agents embed the native path in a quoted forward-slash command string.
+  // ZCode takes argv directly (native paths safe on Windows); the other agents
+  // parse a quoted forward-slash command string through their shell.
   const usesCommandString = opts.agent !== "zcode";
   const scriptArg = usesCommandString ? script : lib.toPosixPath(script);
-  lib.ensureStopHook(data, bash, scriptArg, opts.timeoutMs, opts.agent, opts.scope);
+  lib.ensureStopHook(data, scriptArg, opts.timeoutMs, opts.agent, opts.scope);
   const git = lib.gitCheck(project);
   // Kimi Code and MiniMax Code reject a timeout their schema does not allow,
   // so the registered value can be lower than the requested one.
@@ -85,10 +84,10 @@ function main() {
     installDir: lib.installDir(opts.agent),
     script,
     helper: lib.installHelper(opts.agent),
-    bash,
-    hookArgs: usesCommandString ? undefined : [scriptArg],
+    node,
+    hookArgs: usesCommandString ? undefined : [scriptArg, "--agent", opts.agent],
     hookCommand: usesCommandString
-      ? lib.hookCommandForAgent(opts.agent, bash, script)
+      ? lib.hookCommandForAgent(opts.agent, script)
       : undefined,
     timeoutMs: opts.timeoutMs,
     registeredTimeoutMs,
@@ -112,7 +111,7 @@ function main() {
     " auto-commit Stop hook (" + opts.agent + ", " + opts.scope + " scope)");
   console.log("  config : " + cfgPath);
   console.log("  scripts: " + script);
-  console.log("  bash   : " + bash);
+  console.log("  node   : " + node);
   if (backup) console.log("  backup : " + backup);
   if (!exists) console.log("  note   : created a new config file");
   if (paused) console.log("  paused : yes (" + lib.pauseFile(opts.agent) + ")");

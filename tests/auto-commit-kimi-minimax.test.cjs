@@ -16,8 +16,9 @@ const INSTALL = path.join(ROOT, "auto-commit-hook", "scripts", "install.cjs");
 const STATUS = path.join(ROOT, "auto-commit-hook", "scripts", "status.cjs");
 const UNINSTALL = path.join(ROOT, "auto-commit-hook", "scripts", "uninstall.cjs");
 const HELPER = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit-msg.cjs");
-const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.sh");
-const BASH = require(LIB).findBash("kimi") || "bash";
+const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.cjs");
+const AGENT_KIMI = "kimi";
+const AGENT_MINIMAX = "minimax";
 
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), "auto-commit-kimi-minimax-test-"));
 after(() => {
@@ -69,12 +70,6 @@ function withEnv(patch, fn) {
   }
 }
 
-function fakeBash(dir) {
-  const file = path.join(dir, process.platform === "win32" ? "bash.exe" : "bash");
-  fs.writeFileSync(file, "");
-  try { fs.chmodSync(file, 0o755); } catch {}
-  return file;
-}
 
 function run(script, args, env) {
   return spawnSync(process.execPath, [script, ...args], { env, encoding: "utf8" });
@@ -194,7 +189,6 @@ test("kimi install keeps every unrelated config.toml byte and is idempotent", ()
     USERPROFILE: home,
     HOME: home,
     KIMI_CODE_HOME: home,
-    AUTOCOMMIT_BASH: fakeBash(dir)
   });
 
   const inst = run(INSTALL, [
@@ -218,9 +212,9 @@ test("kimi install keeps every unrelated config.toml byte and is idempotent", ()
   assert.deepStrictEqual(ours.map(pair => pair[0]), ["event", "command", "timeout"]);
   assert.strictEqual(ours[0][1], "Stop");
   assert.strictEqual(ours[2][1], 30, "default 30000 ms becomes 30 whole seconds");
-  assert.match(ours[1][1], /auto-commit\.sh/);
-  assert.match(ours[1][1], /AUTOCOMMIT_AGENT=kimi/,
-    "Kimi gives hook processes no session marker, so the command must export one");
+  assert.match(ours[1][1], /auto-commit.cjs/);
+  assert.match(ours[1][1], /--agent kimi/,
+    "the registration must carry the agent id as an explicit argument");
 
   // A second install must replace our entry, not append a second one.
   const inst2 = run(INSTALL, [
@@ -239,7 +233,7 @@ test("kimi install keeps every unrelated config.toml byte and is idempotent", ()
   assert.strictEqual(stObj.installed, true);
   assert.strictEqual(stObj.hookCount, 1);
   assert.strictEqual(stObj.hook.timeout, 30);
-  assert.strictEqual(stObj.bashExists, true, "status must read the bash path past the env prefix");
+  assert.strictEqual(stObj.nodeExists, true, "status must read the node path from the command");
 
   const uninst = run(UNINSTALL, [
     "--agent", "kimi", "--scope", "user", "--project", project, "--config", cfg, "--json"
@@ -249,7 +243,7 @@ test("kimi install keeps every unrelated config.toml byte and is idempotent", ()
 
   const restored = fs.readFileSync(cfg, "utf8");
   assert.match(restored, /event = "SessionStart"/, "the foreign hook must survive");
-  assert.doesNotMatch(restored, /auto-commit\.sh/);
+  assert.doesNotMatch(restored, /auto-commit.cjs/);
   assert.strictEqual(lib.countOurHooks(lib.readConfig(cfg, "toml").data), 0);
 });
 
@@ -263,7 +257,6 @@ test("kimi refuses a config it cannot edit safely instead of guessing", () => {
     USERPROFILE: home,
     HOME: home,
     KIMI_CODE_HOME: home,
-    AUTOCOMMIT_BASH: fakeBash(dir)
   });
 
   // An inline array is valid TOML for Kimi but cannot be edited textually.
@@ -306,7 +299,6 @@ test("kimi clamps an out-of-range timeout into the 1..600 s its schema accepts",
     USERPROFILE: home,
     HOME: home,
     KIMI_CODE_HOME: home,
-    AUTOCOMMIT_BASH: fakeBash(dir)
   });
 
   const inst = run(INSTALL, [
@@ -345,7 +337,6 @@ test("minimax install writes a schema-valid handler and enables the document", (
     USERPROFILE: home,
     HOME: home,
     MINIMAX_DATA_DIR: home,
-    AUTOCOMMIT_BASH: fakeBash(dir)
   });
 
   const inst = run(INSTALL, [
@@ -368,7 +359,7 @@ test("minimax install writes a schema-valid handler and enables the document", (
   assert.strictEqual(handler.statusMessage, undefined,
     "MiniMax's handler schema has no statusMessage");
   assert.strictEqual(handler.shell, undefined, "shell is rejected outside the Claude format");
-  assert.match(handler.command, /auto-commit\.sh/);
+  assert.match(handler.command, /auto-commit.cjs/);
 
   const inst2 = run(INSTALL, [
     "--agent", "minimax", "--scope", "user", "--project", project, "--config", cfg, "--json"
@@ -413,7 +404,6 @@ test("minimax uninstall restores a switch the user had already turned on", () =>
     USERPROFILE: home,
     HOME: home,
     MINIMAX_DATA_DIR: home,
-    AUTOCOMMIT_BASH: fakeBash(dir)
   });
 
   assert.strictEqual(run(INSTALL, [
@@ -442,7 +432,6 @@ test("minimax project scope installs but says the user must enable it", () => {
     USERPROFILE: home,
     HOME: home,
     MINIMAX_DATA_DIR: home,
-    AUTOCOMMIT_BASH: fakeBash(dir)
   });
 
   const inst = run(INSTALL, [
@@ -498,13 +487,13 @@ function initRepo() {
   return repo;
 }
 
-test("auto-commit.sh commits from a Kimi payload cwd when no project variable is set", () => {
+test("auto-commit.cjs commits from a Kimi payload cwd when no project variable is set", () => {
   const repo = initRepo();
   const hookCwd = tmp();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "kimi.txt"), "hello\n");
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT_KIMI], {
     cwd: hookCwd,
     encoding: "utf8",
     timeout: 30000,
@@ -517,8 +506,6 @@ test("auto-commit.sh commits from a Kimi payload cwd when no project variable is
       stop_hook_active: false
     }),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "kimi",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_NO_AI: "1",
       KIMI_CODE_SESSION_ID: "session-1"
@@ -534,12 +521,12 @@ test("auto-commit.sh commits from a Kimi payload cwd when no project variable is
   assert.strictEqual(lastRun.status, "ok");
 });
 
-test("auto-commit.sh skips a Kimi stop-hook continuation turn", () => {
+test("auto-commit.cjs skips a Kimi stop-hook continuation turn", () => {
   const repo = initRepo();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "kimi.txt"), "hello\n");
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT_KIMI], {
     cwd: repo,
     encoding: "utf8",
     timeout: 30000,
@@ -550,8 +537,6 @@ test("auto-commit.sh skips a Kimi stop-hook continuation turn", () => {
       stop_hook_active: true
     }),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "kimi",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       KIMI_CODE_SESSION_ID: "session-1"
     })
@@ -562,15 +547,15 @@ test("auto-commit.sh skips a Kimi stop-hook continuation turn", () => {
 });
 
 test("the registered Kimi command wins over a foreign host marker", () => {
+  // (spawn below passes --agent kimi explicitly — the baked registration form)
   const repo = initRepo();
   const hookCwd = tmp();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "kimi.txt"), "hello\n");
 
-  // Kimi exports no marker to hook processes, so the installer writes
-  // AUTOCOMMIT_AGENT into the command. A terminal that still carries a ZCode
-  // marker must not turn that registration into a different host.
-  const res = spawnSync(BASH, [HOOK], {
+  // The registration passes --agent kimi explicitly. A terminal that still
+  // carries a ZCode marker must not turn that registration into another host.
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT_KIMI], {
     cwd: hookCwd,
     encoding: "utf8",
     timeout: 30000,
@@ -581,10 +566,8 @@ test("the registered Kimi command wins over a foreign host marker", () => {
       stop_hook_active: false
     }),
     env: cleanEnv({
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_NO_AI: "1",
-      AUTOCOMMIT_AGENT: "kimi",
       ZCODE_SESSION_ID: "foreign-session"
     })
   });
@@ -598,13 +581,13 @@ test("the registered Kimi command wins over a foreign host marker", () => {
     "the workspace must come from the payload cwd, not ZCODE_PROJECT_DIR");
 });
 
-test("auto-commit.sh commits from MINIMAX_PROJECT_DIR and records the agent", () => {
+test("auto-commit.cjs commits from MINIMAX_PROJECT_DIR and records the agent", () => {
   const repo = initRepo();
   const hookCwd = tmp();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "minimax.txt"), "hello\n");
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT_MINIMAX], {
     cwd: hookCwd,
     encoding: "utf8",
     timeout: 30000,
@@ -616,8 +599,6 @@ test("auto-commit.sh commits from MINIMAX_PROJECT_DIR and records the agent", ()
       stop_hook_active: false
     }),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "minimax",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_NO_AI: "1",
       // What MiniMax's runner injects: both project variables, no CLAUDECODE.
@@ -634,13 +615,13 @@ test("auto-commit.sh commits from MINIMAX_PROJECT_DIR and records the agent", ()
   assert.strictEqual(lastRun.status, "ok");
 });
 
-test("auto-commit.sh defaults MiniMax AI budgets under its 10 s handler cap", () => {
+test("auto-commit.cjs defaults MiniMax AI budgets under its 10 s handler cap", () => {
   const repo = initRepo();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "minimax.txt"), "hello\n");
   // An unreachable endpoint: without the cap the helper would sit in its 13 s
   // budget, which is longer than MiniMax allows for one handler.
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT_MINIMAX], {
     cwd: repo,
     encoding: "utf8",
     timeout: 60000,
@@ -651,8 +632,6 @@ test("auto-commit.sh defaults MiniMax AI budgets under its 10 s handler cap", ()
       stop_hook_active: false
     }),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "minimax",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_LLM_URL: "http://127.0.0.1:9/v1/chat/completions",
       AUTOCOMMIT_LLM_KEY: "test-key",

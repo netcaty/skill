@@ -66,7 +66,6 @@ test("no manual endpoint means no provider and an actionable note", () => {
   const dir = tmp();
   const notes = [];
   withEnv({
-    AUTOCOMMIT_AGENT: "zcode",
     AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
     AUTOCOMMIT_LLM_URL: undefined,
     AUTOCOMMIT_LLM_KEY: undefined,
@@ -107,7 +106,6 @@ test("AUTOCOMMIT_LLM_* overrides config.json per key", () => {
   });
   const notes = [];
   withEnv({
-    AUTOCOMMIT_AGENT: "zcode",
     AUTOCOMMIT_CONFIG: cfg,
     AUTOCOMMIT_LLM_URL: "http://127.0.0.1:2/v1/chat/completions",
     AUTOCOMMIT_LLM_KEY: "env-key",
@@ -232,7 +230,6 @@ test("host session provider data is ignored", () => {
   }));
   const notes = [];
   withEnv({
-    AUTOCOMMIT_AGENT: "workbuddy",
     AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
     AUTOCOMMIT_PROVIDER_CONFIG: providerFile,
     ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: providerFile,

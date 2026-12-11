@@ -91,18 +91,18 @@ test("workspace scope is refused for user-scope-only hosts", () => {
   });
 });
 
-test("every registration command bakes AUTOCOMMIT_AGENT in", () => {
+test("every registration command passes --agent <id> explicitly", () => {
   withEnv({}, () => {
-    const bash = "C:/Program Files/Git/bin/bash.exe";
-    const script = "C:/tmp/auto-commit.sh";
+    const script = "C:/tmp/auto-commit.cjs";
     for (const agent of lib.AGENTS) {
-      const cmd = lib.hookCommandForAgent(agent, bash, script);
+      const cmd = lib.hookCommandForAgent(agent, script);
       assert.match(
         cmd,
-        new RegExp(`AUTOCOMMIT_AGENT=${agent}(?:\\s|"|$)`),
-        `${agent}: command must carry the injected id`
+        new RegExp(`--agent ${agent}(?:\\s|"|$)`),
+        `${agent}: command must carry the agent id as an argument`
       );
-      assert.match(cmd, /auto-commit\.sh/, `${agent}: command must run the script`);
+      assert.match(cmd, /auto-commit\.cjs/, `${agent}: command must run the script`);
+      assert.match(cmd, /\.exe"|\/node$/, `${agent}: command must start with the node path`);
     }
   });
 });

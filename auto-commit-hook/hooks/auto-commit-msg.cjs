@@ -5,12 +5,13 @@
 //          last_assistant_message / lastAssistantMessage, from Kimi Code's
 //          response_text, or from the last assistant text entry of
 //          transcript_path / transcriptPath.
-// stdout : the commit message, or nothing (the shell then writes its
+// stdout : the commit message, or nothing (the hook then writes its
 //          file-list fallback).
-// In     : CHANGED_FILE (staged paths, NUL separated), DIFF_FILE (staged diff).
-// Out    : SENSITIVE_OUT (staged paths to unstage), AI_STATUS_OUT (JSON record
-//          of how the message was produced; auto-commit.sh embeds it in
-//          last-run.json as "ai").
+// In     : --changed <file> (staged paths, NUL separated), --diff <file>
+//          (staged diff).
+// Out    : --sensitive <file> (staged paths to unstage), --ai-status <file>
+//          (JSON record of how the message was produced; the hook embeds it
+//          in last-run.json as "ai").
 // AI calls use only the manually configured endpoint in config.json /
 // AUTOCOMMIT_LLM_*: url, a key (literal or key file) and model are required.
 // The hook reads no host session provider and runs no nested CLI. Details:
@@ -341,8 +342,17 @@ function inferTypeFromText(text) {
 
 // NUL separated, so non-ASCII names, spaces and quotes survive (a
 // newline-separated format could not represent them).
+// File targets arrive as CLI arguments (--changed/--diff/--sensitive/
+// --ai-status, written by the hook), not environment variables: the
+// registration carries the agent id as arguments already.
+function argValue(name) {
+  const argv = process.argv.slice(2);
+  const i = argv.indexOf(name);
+  return i !== -1 && argv[i + 1] ? argv[i + 1] : "";
+}
+
 function changedFiles() {
-  const file = process.env.CHANGED_FILE;
+  const file = argValue("--changed");
   if (!file) return [];
   try {
     return fs.readFileSync(nativePath(file), "utf8").split("\0").filter(Boolean);
@@ -352,9 +362,9 @@ function changedFiles() {
 }
 
 function readDiff() {
-  const file = process.env.DIFF_FILE;
+  const file = argValue("--diff");
   if (!file) return "";
-  try { return fs.readFileSync(file, "utf8"); } catch { return ""; }
+  try { return fs.readFileSync(nativePath(file), "utf8"); } catch { return ""; }
 }
 
 // Two sources feed SENSITIVE_OUT: a deterministic scan of added diff lines
@@ -506,7 +516,7 @@ function addedLinesView(diff, cap) {
 }
 
 function writeSensitive(files) {
-  const out = process.env.SENSITIVE_OUT;
+  const out = argValue("--sensitive");
   if (!out || !files.length) return;
   try { fs.writeFileSync(out, files.join("\n") + "\n", "utf8"); } catch {}
 }
@@ -580,7 +590,7 @@ function safeUrl(value) {
 function writeAiStatus(obj) {
   aiStatusWritten = true;
   lastAiStatus = obj;
-  const out = process.env.AI_STATUS_OUT;
+  const out = argValue("--ai-status");
   if (!out) return;
   let json;
   try {

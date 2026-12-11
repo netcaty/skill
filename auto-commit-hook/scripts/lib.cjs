@@ -8,7 +8,7 @@ const { execFileSync } = require("child_process");
 
 const SKILL_ROOT = path.resolve(__dirname, "..");
 const ASSET_DIR = path.join(SKILL_ROOT, "hooks");
-const SCRIPT_NAME = "auto-commit.sh";
+const SCRIPT_NAME = "auto-commit.cjs";
 const HELPER_NAME = "auto-commit-msg.cjs";
 const DEFAULT_TIMEOUT_MS = 30000;
 
@@ -18,7 +18,7 @@ const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 // Agent registry — the authoritative install-side facts per supported agent.
 // Adding an agent means adding one defineAgent() entry here; a genuinely new
 // hook format also needs a HOOK_SCHEMA_WRITERS entry (below) and a marker line
-// in the detection table of hooks/auto-commit.sh. LLM access is not per-agent:
+// in the registration. LLM access is not per-agent:
 // it is always the manual endpoint in config.json / AUTOCOMMIT_LLM_*.
 //
 // Agent profiles are selected by an explicit --agent flag; there is no
@@ -181,7 +181,7 @@ function installScript(agent) { return path.join(installDir(agent), SCRIPT_NAME)
 function installHelper(agent) { return path.join(installDir(agent), HELPER_NAME); }
 function stateFile(agent) { return path.join(installDir(agent), "install-state.json"); }
 
-// Same one-marker-per-agent table as hooks/auto-commit.sh; keep both in sync.
+// Agent profiles carry no detection: identity is the explicit --agent flag.
 // There is no automatic detection: tool shells export no reliable markers and
 // a silent fallback reports the wrong host, so the caller states its identity
 // with --agent instead.
@@ -614,10 +614,10 @@ function isOurHook(hook) {
   if (!hook || typeof hook !== "object") return false;
   if (hook.type === "process") {
     const args = Array.isArray(hook.args) ? hook.args : [];
-    return args.some(a => typeof a === "string" && /(^|[\\/])auto-commit\.sh$/i.test(a));
+    return args.some(a => typeof a === "string" && /(^|[\\/])auto-commit\.cjs$/i.test(a));
   }
   if (hook.type === "command" || hook.type === undefined) {
-    return typeof hook.command === "string" && /auto-commit\.sh/i.test(hook.command);
+    return typeof hook.command === "string" && /auto-commit\.cjs/i.test(hook.command);
   }
   return false;
 }
@@ -785,14 +785,14 @@ function stripConfigHooks(config) {
 // commandFlat: WorkBuddy, Claude Code and Qoder use flat hooks.Stop[] with a
 // quoted command string, no hooks.enabled and no events layer, whole-second
 // timeout; statusMessage is only added where it is known to be supported.
-const commandFlat = statusMessage => function (hooks, agent, bash, script, timeoutMs) {
+const commandFlat = statusMessage => function (hooks, agent, script, timeoutMs) {
   if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
     throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
   }
   if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
   const hook = {
     type: "command",
-    command: hookCommandWorkbuddy(agent, bash, script),
+    command: hookCommandForAgent(agent, script),
     timeout: Math.max(1, Math.round(timeoutMs / 1000))
   };
   if (statusMessage) hook.statusMessage = statusMessage;
@@ -805,7 +805,7 @@ const HOOK_SCHEMA_WRITERS = {
   "command-flat-claude": commandFlat("Running Auto-commit Hook"),
   // Antigravity (agy): top-level named hook map, flat Stop[] handler list,
   // whole-second timeout.
-  "named-flat"(config, agent, bash, script, timeoutMs) {
+  "named-flat"(config, agent, script, timeoutMs) {
     if (config[AGY_HOOK_NAME] !== undefined && !isPlainObject(config[AGY_HOOK_NAME])) {
       throw new Error("Existing '" + AGY_HOOK_NAME + "' value is not a JSON object; refusing to modify it");
     }
@@ -818,16 +818,15 @@ const HOOK_SCHEMA_WRITERS = {
     if (spec.enabled === false) delete spec.enabled;
     spec.Stop.push({
       type: "command",
-      command: hookCommandAgy(agent, bash, script),
+      command: hookCommandForAgent(agent, script),
       timeout: Math.max(1, Math.round(timeoutMs / 1000))
     });
     return config;
   },
   // ZCode nests entries under hooks.events.<Event>[] as process argv and
-  // requires hooks.enabled: true. The agent id rides in the process env the
-  // host inherits from its own session; a process hook has no command string
-  // to bake it into, so AUTOCOMMIT_AGENT must already be set by the host.
-  "process-events"(hooks, agent, bash, script, timeoutMs) {
+  // requires hooks.enabled: true. The node executable and the agent id are
+  // explicit argv — no env-var plumbing, no shell interpreter.
+  "process-events"(hooks, agent, script, timeoutMs) {
     if (hooks.events !== undefined &&
         (hooks.events === null || typeof hooks.events !== "object" || Array.isArray(hooks.events))) {
       throw new Error("Existing 'hooks.events' value is not a JSON object; refusing to modify it");
@@ -840,11 +839,10 @@ const HOOK_SCHEMA_WRITERS = {
     // stripOurHooks drops empty event arrays; re-create Stop before appending.
     if (!Array.isArray(events.Stop)) events.Stop = [];
     events.Stop.push({
-      env: { AUTOCOMMIT_AGENT: agent },
       hooks: [{
         type: "process",
-        command: bash,
-        args: [script],
+        command: hookNodePath(),
+        args: [script, "--agent", agent],
         timeoutMs: timeoutMs,
         statusMessage: "Running Auto-commit Hook"
       }]
@@ -856,7 +854,7 @@ const HOOK_SCHEMA_WRITERS = {
   // nothing without a top-level "enabled": true, and the handler schema is
   // narrower — no statusMessage, and timeout must be an integer 1..10 seconds
   // (a handler outside that range is rejected and never runs).
-  "command-flat-minimax"(hooks, agent, bash, script, timeoutMs) {
+  "command-flat-minimax"(hooks, agent, script, timeoutMs) {
     if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
       throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
     }
@@ -865,7 +863,7 @@ const HOOK_SCHEMA_WRITERS = {
       hooks: [{
         type: "command",
         name: "auto-commit",
-        command: hookCommandWorkbuddy(agent, bash, script),
+        command: hookCommandForAgent(agent, script),
         timeout: minimaxTimeoutSeconds(timeoutMs)
       }]
     });
@@ -875,11 +873,11 @@ const HOOK_SCHEMA_WRITERS = {
   // (event / matcher / command / timeout only — one extra key drops the whole
   // array), so no name or status field is written; the timeout is whole
   // seconds within 1..600.
-  "toml-array"(state, agent, bash, script, timeoutMs) {
+  "toml-array"(state, agent, script, timeoutMs) {
     state.entries.push({
       fields: [
         ["event", "Stop"],
-        ["command", hookCommandKimi(agent, bash, script)],
+        ["command", hookCommandForAgent(agent, script)],
         ["timeout", Math.min(600, Math.max(1, Math.round(timeoutMs / 1000)))]
       ]
     });
@@ -894,7 +892,7 @@ function minimaxTimeoutSeconds(timeoutMs) {
   return Math.min(10, Math.max(1, Math.round(timeoutMs / 1000)));
 }
 
-function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
+function ensureStopHook(config, script, timeoutMs, agent, scope) {
   const profile = getAgentProfile(agent);
   const writer = HOOK_SCHEMA_WRITERS[profile.hookSchema];
   if (!writer) throw new Error("Unknown hook schema: " + profile.hookSchema);
@@ -903,14 +901,14 @@ function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
     if (!state) throw new Error("Config root is not a Kimi TOML document; refusing to modify it");
     tomlGuard(state, "(config)");
     stripConfigHooks(config);
-    return writer(state, agent, bash, script, timeoutMs);
+    return writer(state, agent, script, timeoutMs);
   }
   if (profile.hookSchema === "named-flat") {
     if (!isPlainObject(config)) {
       throw new Error("Config root is not a JSON object; refusing to modify it");
     }
     stripConfigHooks(config);
-    return writer(config, agent, bash, script, timeoutMs);
+    return writer(config, agent, script, timeoutMs);
   }
   if (config.hooks !== undefined &&
       (config.hooks === null || typeof config.hooks !== "object" || Array.isArray(config.hooks))) {
@@ -918,7 +916,7 @@ function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
   }
   if (!config.hooks) config.hooks = {};
   stripOurHooks(config.hooks);
-  const result = writer(config.hooks, agent, bash, script, timeoutMs);
+  const result = writer(config.hooks, agent, script, timeoutMs);
   // MiniMax runs nothing from the user file unless the document itself is
   // enabled; the project file ignores both switch fields and is gated by the
   // app's own per-project enablement state instead.
@@ -928,145 +926,32 @@ function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
   return result;
 }
 
+// The node executable running this installer is the runtime the hook gets:
+// the hook itself is a Node script, so registration writes <node> <hook.cjs>
+// --agent <id> with no shell-interpreter dependency and no env-var plumbing.
+function hookNodePath() {
+  return process.execPath;
+}
+
+const WIN = process.platform === "win32";
+
 function winSlashPath(p) {
   return path.resolve(p).replace(/\\/g, "/");
 }
 
-// A single shell string with quoted, forward-slash paths (verified against a
-// real .workbuddy/settings.json entry). Every registration bakes the agent id
-// in: there is no env detection, so the hook command itself is the identity.
-function hookCommandWorkbuddy(agent, bash, script) {
-  const body = '"' + winSlashPath(bash) + '" "' + winSlashPath(script) + '"';
-  return agentPrefix(agent, process.platform !== "win32") + body;
-}
-
-// Antigravity executes command hooks via `cmd /c` on Windows and `sh -c` on
-// Unix. On Windows, `cmd /c "exe" "arg"` fails because cmd strips the first
-// and last quote when >2 quotes appear; unquoted paths (when safe) or
-// `call "exe" "arg"` avoid that parsing quirk.
-function hookCommandAgy(agent, bash, script) {
-  const b = winSlashPath(bash);
+// Command-string hosts (WorkBuddy, Claude Code, Qoder, Kimi and MiniMax on
+// Windows; agy via cmd /c or sh -c) parse one shell string. Quoted
+// forward-slash native paths survive cmd.exe; `--agent <id>` carries the
+// identity explicitly, so no env-var prefix is needed.
+function hookCommandForAgent(agent, script) {
+  const node = winSlashPath(hookNodePath());
   const s = winSlashPath(script);
-  let body;
-  if (process.platform === "win32") {
+  if (agent === "agy" && WIN) {
     const needsQuote = v => /[\s"&|<>^()%!]/.test(v);
-    body = (!needsQuote(b) && !needsQuote(s)) ? b + " " + s
-      : 'call "' + b + '" "' + s + '"';
-  } else {
-    body = '"' + b + '" "' + s + '"';
+    const joiner = needsQuote(node) || needsQuote(s) ? "call " : "";
+    return joiner + '"' + node + '" "' + s + '" --agent ' + agent;
   }
-  return agentPrefix(agent, process.platform === "win32") + body;
-}
-
-// Prefix that exports the agent id before the hook command. POSIX form is an
-// env assignment; the Windows form (`set ... &&` / `cmd /c set`) survives
-// cmd.exe, which Claude Code, Qoder, Kimi and MiniMax use for hook commands.
-function agentPrefix(agent, cmdShell) {
-  if (cmdShell) {
-    return 'set "AUTOCOMMIT_AGENT=' + agent + '" && call ';
-  }
-  return "AUTOCOMMIT_AGENT=" + agent + " ";
-}
-
-// Kimi Code runs the command through its host process spawn with shell:true,
-// which is cmd.exe on Windows. A POSIX path (/c/...) is not resolvable there
-// and an unquoted path with a space breaks, so the Windows form uses
-// forward-slash native paths and always quotes them.
-function hookCommandKimi(agent, bash, script) {
-  const b = winSlashPath(bash);
-  const s = winSlashPath(script);
-  return agentPrefix(agent, process.platform === "win32") +
-    '"' + b + '" "' + s + '"';
-}
-
-function hookCommandForAgent(agent, bash, script) {
-  if (agent === "agy") return hookCommandAgy(agent, bash, script);
-  if (agent === "kimi") return hookCommandKimi(agent, bash, script);
-  return hookCommandWorkbuddy(agent, bash, script);
-}
-
-function findBash(agent) {
-  // Prefer the bash WorkBuddy itself ships; it is always present where the
-  // WorkBuddy scope can be installed.
-  if (agent === "workbuddy") {
-    const bundled = process.env.CODEBUDDY_CODE_GIT_BASH_PATH;
-    if (bundled && isFile(bundled)) return path.resolve(bundled);
-  }
-  // Kimi Code ships its own Git Bash and exports it as KIMI_SHELL_PATH.
-  if (agent === "kimi") {
-    const bundled = process.env.KIMI_SHELL_PATH;
-    if (bundled && /(^|[\\/])bash(\.exe)?$/i.test(bundled) && isFile(bundled)) {
-      return path.resolve(bundled);
-    }
-  }
-  // Claude Code exports the bash it uses for hook commands (and points SHELL at
-  // it in Git Bash mode); Qoder likewise points SHELL at its bundled Git Bash.
-  // Prefer that exact binary for the registration.
-  if (agent === "claude" || agent === "qoder") {
-    for (const candidate of [process.env.CLAUDE_CODE_GIT_BASH_PATH, process.env.SHELL]) {
-      if (candidate && /(^|[\\/])bash(\.exe)?$/i.test(candidate) && isFile(candidate)) {
-        return path.resolve(candidate);
-      }
-    }
-  }
-  const explicit = process.env.AUTOCOMMIT_BASH;
-  if (explicit && isFile(explicit)) return path.resolve(explicit);
-  if (process.platform !== "win32") {
-    for (const p of ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"]) {
-      if (isFile(p)) return p;
-    }
-    try {
-      const out = execFileSync("bash", ["-c", "command -v bash"], {
-        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"]
-      });
-      const p = out.trim().split(/\r?\n/)[0];
-      if (p && isFile(p)) return p;
-    } catch {}
-    return "";
-  }
-
-  const candidates = [];
-  const pf = process.env.ProgramFiles;
-  const pfx86 = process.env["ProgramFiles(x86)"];
-  const local = process.env.LOCALAPPDATA;
-  const home = process.env.USERPROFILE || os.homedir();
-  if (pf) {
-    candidates.push(path.join(pf, "Git", "bin", "bash.exe"));
-    candidates.push(path.join(pf, "Git", "usr", "bin", "bash.exe"));
-  }
-  if (pfx86) {
-    candidates.push(path.join(pfx86, "Git", "bin", "bash.exe"));
-    candidates.push(path.join(pfx86, "Git", "usr", "bin", "bash.exe"));
-  }
-  if (local) {
-    candidates.push(path.join(local, "Programs", "Git", "bin", "bash.exe"));
-    candidates.push(path.join(local, "Programs", "Git", "usr", "bin", "bash.exe"));
-  }
-  if (home) {
-    candidates.push(path.join(home, "scoop", "apps", "git", "current", "usr", "bin", "bash.exe"));
-    candidates.push(path.join(home, "scoop", "apps", "git", "current", "bin", "bash.exe"));
-    candidates.push(path.join(home, "scoop", "shims", "bash.exe"));
-  }
-  if (process.env.GIT_INSTALL_ROOT) {
-    candidates.push(path.join(process.env.GIT_INSTALL_ROOT, "usr", "bin", "bash.exe"));
-    candidates.push(path.join(process.env.GIT_INSTALL_ROOT, "bin", "bash.exe"));
-  }
-  for (const p of candidates) {
-    if (isFile(p)) return p;
-  }
-  try {
-    const out = execFileSync("where.exe", ["bash.exe"], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true
-    });
-    for (const line of out.split(/\r?\n/)) {
-      const p = line.trim();
-      if (!p || !isFile(p)) continue;
-      // WSL's bash cannot run a Windows script path; skip it.
-      if (/[\\/]Windows[\\/]System32[\\/]bash\.exe$/i.test(p)) continue;
-      return p;
-    }
-  } catch {}
-  return "";
+  return '"' + node + '" "' + s + '" --agent ' + agent;
 }
 
 function toPosixPath(p) {
@@ -1104,7 +989,7 @@ function readState(agent) {
   return { version: 1, installs: {} };
 }
 
-// Written by hooks/auto-commit.sh; expected skips (clean tree, not a repo)
+// Written by hooks/auto-commit.cjs; expected skips (clean tree, not a repo)
 // leave it untouched.
 function readLastRun(agent) {
   try {
@@ -1116,7 +1001,7 @@ function readLastRun(agent) {
   }
 }
 
-// Makes hooks/auto-commit.sh exit before any git work; install keeps the
+// Makes hooks/auto-commit.cjs exit before any git work; install keeps the
 // marker, uninstall clears it.
 function pauseFile(agent) { return path.join(installDir(agent), "disabled.json"); }
 
@@ -1133,7 +1018,7 @@ function readPause(agent) {
 
 // ISO 8601 in local time with its UTC offset (e.g. 2026-11-25T21:49:20+08:00).
 // toISOString() is always UTC, which reads hours off from the user's clock.
-// Keep in sync with iso_now() in hooks/auto-commit.sh.
+// Keep in sync with isoNow() in hooks/auto-commit.cjs.
 function isoLocal(date) {
   const d = date || new Date();
   const pad = n => String(n).padStart(2, "0");
@@ -1638,7 +1523,7 @@ module.exports = {
   previousEnabledValue, restoreEnabledValue, configIsEmpty,
   mergedSettingsFiles, claudeDisableFlags,
   countOurHooks, countAllHooks, findOurHook, namedHookEnabled, stripConfigHooks,
-  ensureStopHook, hookCommandForAgent, findBash, toPosixPath, installAssets,
+  ensureStopHook, hookCommandForAgent, hookNodePath, toPosixPath, installAssets,
   readState, writeState, readLastRun, isoLocal,
   pauseFile, readPause, writePause, clearPause, hookedConfigs,
   recordInstall, takeInstallState, installStatusIn,

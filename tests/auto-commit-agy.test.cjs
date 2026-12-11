@@ -15,8 +15,8 @@ const INSTALL = path.join(ROOT, "auto-commit-hook", "scripts", "install.cjs");
 const STATUS = path.join(ROOT, "auto-commit-hook", "scripts", "status.cjs");
 const UNINSTALL = path.join(ROOT, "auto-commit-hook", "scripts", "uninstall.cjs");
 const HELPER = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit-msg.cjs");
-const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.sh");
-const BASH = require(LIB).findBash("agy") || "bash";
+const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.cjs");
+const AGENT = "agy";
 
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), "auto-commit-agy-test-"));
 after(() => {
@@ -135,10 +135,6 @@ test("named-flat schema installs, reports status, and uninstalls without touchin
     ANTIGRAVITY_CONVERSATION_ID: "conv-1"
   });
 
-  const fakeBash = path.join(dir, process.platform === "win32" ? "bash.exe" : "bash");
-  fs.writeFileSync(fakeBash, "");
-  try { fs.chmodSync(fakeBash, 0o755); } catch {}
-  env.AUTOCOMMIT_BASH = fakeBash;
 
   const inst = spawnSync(process.execPath, [
     INSTALL, "--agent", "agy", "--scope", "workspace", "--project", project, "--config", cfg, "--json"
@@ -152,7 +148,7 @@ test("named-flat schema installs, reports status, and uninstalls without touchin
   assert.strictEqual(installedJson["auto-commit"].Stop.length, 1);
   assert.strictEqual(installedJson["auto-commit"].Stop[0].type, "command");
   assert.strictEqual(installedJson["auto-commit"].Stop[0].timeout, 30);
-  assert.match(installedJson["auto-commit"].Stop[0].command, /auto-commit\.sh/);
+  assert.match(installedJson["auto-commit"].Stop[0].command, /auto-commit.cjs/);
   assert.strictEqual(installedJson.hooks, undefined, "agy must not wrap hooks under top-level hooks");
 
   const inst2 = spawnSync(process.execPath, [
@@ -168,7 +164,7 @@ test("named-flat schema installs, reports status, and uninstalls without touchin
   const stObj = JSON.parse(st.stdout);
   assert.strictEqual(stObj.installed, true);
   assert.strictEqual(stObj.enabled, true);
-  assert.strictEqual(stObj.bashExists, true);
+  assert.strictEqual(stObj.nodeExists, true);
   assert.strictEqual(stObj.hook.type, "command");
   assert.strictEqual(stObj.hook.timeout, 30);
 
@@ -227,7 +223,6 @@ test("loadProvider for agy uses only the manual endpoint and ignores ANTHROPIC_*
   const dir = tmp();
   const notes = [];
   withEnv({
-    AUTOCOMMIT_AGENT: "agy",
     AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
     AUTOCOMMIT_NO_AI: undefined,
     AUTOCOMMIT_LLM_URL: undefined,
@@ -257,7 +252,7 @@ function initRepo() {
   return repo;
 }
 
-test("auto-commit.sh handles agy Stop payload from non-repo hook cwd and emits allow JSON", () => {
+test("auto-commit.cjs handles agy Stop payload from non-repo hook cwd and emits allow JSON", () => {
   const repo = initRepo();
   const hookCwd = tmp();
   const state = tmp();
@@ -272,14 +267,12 @@ test("auto-commit.sh handles agy Stop payload from non-repo hook cwd and emits a
     terminationReason: "NO_TOOL_CALL"
   });
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT], {
     cwd: hookCwd,
     encoding: "utf8",
     timeout: 30000,
     input: payload,
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "agy",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d"
     })
@@ -294,12 +287,12 @@ test("auto-commit.sh handles agy Stop payload from non-repo hook cwd and emits a
   assert.strictEqual(lastRun.status, "ok");
 });
 
-test("auto-commit.sh skips continuationActive:true and still emits allow JSON for agy", () => {
+test("auto-commit.cjs skips continuationActive:true and still emits allow JSON for agy", () => {
   const repo = initRepo();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "app.js"), "console.log(1);\n");
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT], {
     cwd: tmp(),
     encoding: "utf8",
     timeout: 30000,
@@ -310,8 +303,6 @@ test("auto-commit.sh skips continuationActive:true and still emits allow JSON fo
       continuationActive: true
     }),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "agy",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       ANTIGRAVITY_CONVERSATION_ID: "conv-cont"
     })

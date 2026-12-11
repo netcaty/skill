@@ -13,7 +13,7 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const HELPER = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit-msg.cjs");
-const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.sh");
+const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.cjs");
 
 // Assembled at runtime so this test file does not itself look like a secret to
 // the gate it exercises when the repository's own hook commits it.
@@ -68,10 +68,10 @@ function writeDiff(dir, repoPath, addedLines) {
   return file;
 }
 
-function runHelper(env, payload, timeoutMs = 30000) {
+function runHelper(args, payload, timeoutMs = 30000, env) {
   return new Promise(resolve => {
-    const child = spawn(process.execPath, [HELPER], {
-      env,
+    const child = spawn(process.execPath, [HELPER, ...(args || [])], {
+      env: env || process.env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true
     });
@@ -91,13 +91,15 @@ function runHelper(env, payload, timeoutMs = 30000) {
 function scanCase(dir, files, repoPath, addedLines) {
   const out = path.join(dir, "sensitive.txt");
   const status = path.join(dir, "ai.json");
+  const args = [
+    "--changed", writeChanged(dir, files),
+    "--diff", writeDiff(dir, repoPath, addedLines),
+    "--sensitive", out,
+    "--ai-status", status
+  ];
   return {
-    env: baseEnv({
-      CHANGED_FILE: writeChanged(dir, files),
-      DIFF_FILE: writeDiff(dir, repoPath, addedLines),
-      SENSITIVE_OUT: out,
-      AI_STATUS_OUT: status
-    }),
+    args,
+    env: baseEnv({}),
     out,
     status
   };
@@ -115,7 +117,7 @@ test("deterministic scan flags a private key even with AI disabled", async () =>
   const dir = tmp();
   const c = scanCase(dir, ["config/keys.txt"], "config/keys.txt", [PRIVATE_KEY]);
 
-  const res = await runHelper(c.env,
+  const res = await runHelper(c.args, undefined, 30000, c.env,
     JSON.stringify({ last_assistant_message: "加了一个配置文件" }));
 
   assert.strictEqual(res.code, 0, res.stderr);
@@ -139,7 +141,7 @@ test("noAiScreen disables only the model screen, not the deterministic scan", as
   c.env.AUTOCOMMIT_NO_AI = "0";
   c.env.AUTOCOMMIT_NO_AI_SCREEN = "1";
 
-  const res = await runHelper(c.env,
+  const res = await runHelper(c.args, undefined, 30000, c.env,
     JSON.stringify({ last_assistant_message: "加了一个配置文件" }));
 
   assert.strictEqual(res.code, 0, res.stderr);
@@ -160,7 +162,7 @@ test("screening still runs when the final message is empty", async () => {
   // still runs; the missing manual endpoint keeps this offline.
   delete c.env.AUTOCOMMIT_NO_AI;
 
-  const res = await runHelper(c.env, JSON.stringify({}));
+  const res = await runHelper(c.args, undefined, 30000, c.env, JSON.stringify({}));
 
   assert.strictEqual(res.code, 0, res.stderr);
   // No draft and no message: the shell writes the placeholder after the gate.
@@ -177,7 +179,7 @@ test("non-ASCII diff headers resolve to the exact staged path", async () => {
   const repoPath = "中文/配置.txt";
   const c = scanCase(dir, [repoPath], repoPath, ["token = \"" + AWS_KEY + "\""]);
 
-  const res = await runHelper(c.env,
+  const res = await runHelper(c.args, undefined, 30000, c.env,
     JSON.stringify({ last_assistant_message: "更新配置" }));
 
   assert.strictEqual(res.code, 0, res.stderr);
@@ -187,8 +189,8 @@ test("non-ASCII diff headers resolve to the exact staged path", async () => {
 test("model paths with Windows separators or case resolve to the staged spelling", () => {
   const dir = tmp();
   const changed = writeChanged(dir, ["src/Config.ts", "src/other.ts"]);
-  const saved = process.env.CHANGED_FILE;
-  process.env.CHANGED_FILE = changed;
+  const savedArgv = process.argv;
+  process.argv = [process.argv[0], HELPER, "--changed", changed];
   try {
     const { collectSensitive } = require(HELPER);
     const reported = process.platform === "win32"
@@ -200,8 +202,7 @@ test("model paths with Windows separators or case resolve to the staged spelling
     assert.deepStrictEqual(miss.files, ["src/other.ts"]);
     assert.strictEqual(miss.unmatched.length, 1);
   } finally {
-    if (saved === undefined) delete process.env.CHANGED_FILE;
-    else process.env.CHANGED_FILE = saved;
+    process.argv = savedArgv;
   }
 });
 
@@ -244,7 +245,6 @@ test("HTTP screening is a separate request with its own budget", async () => {
   const { server, requests, port } = await startServer();
   try {
     const env = baseEnv({
-      AUTOCOMMIT_AGENT: "claude",
       AUTOCOMMIT_CONFIG: path.join(dir, "missing-config.json"),
       AUTOCOMMIT_LLM_URL: "http://127.0.0.1:" + port + "/v1/messages",
       AUTOCOMMIT_LLM_KEY: "test-key",
@@ -256,7 +256,13 @@ test("HTTP screening is a separate request with its own budget", async () => {
     });
     delete env.AUTOCOMMIT_NO_AI;
 
-    const res = await runHelper(env,
+    const args = [
+      "--changed", env.CHANGED_FILE,
+      "--diff", env.DIFF_FILE,
+      "--sensitive", env.SENSITIVE_OUT,
+      "--ai-status", env.AI_STATUS_OUT
+    ];
+    const res = await runHelper(args, undefined, 30000, env,
       JSON.stringify({ last_assistant_message: "修复了解析边界" }));
 
     assert.strictEqual(res.code, 0, res.stderr);
@@ -339,7 +345,13 @@ test("OpenAI-style calls disable reasoning and retry a strict body", async () =>
     });
     delete env.AUTOCOMMIT_NO_AI;
 
-    const res = await runHelper(env,
+    const args = [
+      "--changed", env.CHANGED_FILE,
+      "--diff", env.DIFF_FILE,
+      "--sensitive", env.SENSITIVE_OUT,
+      "--ai-status", env.AI_STATUS_OUT
+    ];
+    const res = await runHelper(args, undefined, 30000, env,
       JSON.stringify({ last_assistant_message: "修复了解析边界" }));
 
     assert.strictEqual(res.code, 0, res.stderr);
@@ -374,14 +386,12 @@ function initRepo() {
 }
 
 function runHook(repo, state) {
-  return spawnSync("bash", [HOOK], {
+  return spawnSync(process.execPath, [HOOK, "--agent", "claude"], {
     cwd: repo,
     encoding: "utf8",
     timeout: 30000,
     input: JSON.stringify({ last_assistant_message: "加了一个文件" }),
     env: baseEnv({
-      AUTOCOMMIT_AGENT: "claude",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       CLAUDE_PROJECT_DIR: repo
     })

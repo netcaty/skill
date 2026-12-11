@@ -25,15 +25,14 @@ function inspect(opts, scope, doctor) {
   else if (opts.agent === "minimax") enabled = data.enabled === true;
   else enabled = !!(data.hooks && typeof data.hooks === "object" && data.hooks.enabled === true);
   const pause = lib.readPause(opts.agent);
-  // Every command-string registration now starts with the injected
-  // `AUTOCOMMIT_AGENT=...` assignment (`set ... && call` on Windows, a bare
-  // env assignment on POSIX), so the leading token is skipped first.
+  // Every registration is `<node> <auto-commit.cjs> --agent <id>`: a quoted
+  // command string, or argv (process form, where command is the node path).
   const commandBashMatch = hook && hook.type === "command"
-    ? /^(?:set\s+"[^"]*"\s*&&\s*)?(?:call\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)?(?:"([^"]+)"|([^\s"]+))/
+    ? /^(?:(?:call\s+)?)("([^"]+)"|([^\s"]+))/
       .exec(hook.command || "")
     : null;
-  const commandBash = commandBashMatch ? (commandBashMatch[1] || commandBashMatch[2] || "") : "";
-  const bash = hook && hook.type === "process" ? hook.command : commandBash;
+  const commandBash = commandBashMatch ? (commandBashMatch[2] || commandBashMatch[3] || "") : "";
+  const node = hook && hook.type === "process" ? hook.command : commandBash;
   const result = {
     agent: opts.agent,
     scope,
@@ -47,8 +46,8 @@ function inspect(opts, scope, doctor) {
     installDir: lib.installDir(opts.agent),
     installScript,
     installExists: lib.isFile(installScript),
-    bash,
-    bashExists: bash ? lib.isFile(bash) : false,
+    node,
+    nodeExists: node ? lib.isFile(node) : false,
     disabled: !!pause,
     disabledSince: pause && typeof pause.at === "string" ? pause.at : "",
     pauseFile: lib.pauseFile(opts.agent),
@@ -216,7 +215,7 @@ function main() {
       "  --all                    Show every supported host's user and workspace",
       "                           scopes (cross-host diagnostics, not for",
       "                           answering a normal status question)",
-      "  --doctor                 Also check runtime blockers: bash path, Claude",
+      "  --doctor                 Also check runtime blockers: node path, Claude",
       "                           disable flags, git availability/ownership,",
       "                           duplicate scope installs",
       "  --update                 Also compare the staged skill directory and the",
@@ -293,8 +292,8 @@ function main() {
     }
     if (result.lastRun) printAi(result.lastRun.ai);
     if (wantsDoctor) {
-      if (!result.bashExists) {
-        console.log("  warning: the configured bash executable is missing");
+      if (!result.nodeExists) {
+        console.log("  warning: the registered node executable is missing");
       }
       for (const item of result.disabledBy || []) {
         console.log("  warning: Claude Code ignores this hook while " +

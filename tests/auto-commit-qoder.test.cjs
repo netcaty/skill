@@ -15,8 +15,8 @@ const INSTALL = path.join(ROOT, "auto-commit-hook", "scripts", "install.cjs");
 const STATUS = path.join(ROOT, "auto-commit-hook", "scripts", "status.cjs");
 const UNINSTALL = path.join(ROOT, "auto-commit-hook", "scripts", "uninstall.cjs");
 const HELPER = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit-msg.cjs");
-const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.sh");
-const BASH = require(LIB).findBash("qoder") || "bash";
+const HOOK = path.join(ROOT, "auto-commit-hook", "hooks", "auto-commit.cjs");
+const AGENT = "qoder";
 
 const WORK = fs.mkdtempSync(path.join(os.tmpdir(), "auto-commit-qoder-test-"));
 after(() => {
@@ -150,10 +150,6 @@ test("command-flat-claude schema installs, reports status, and uninstalls withou
     QODER_PROJECT_DIR: project
   });
 
-  const fakeBash = path.join(dir, process.platform === "win32" ? "bash.exe" : "bash");
-  fs.writeFileSync(fakeBash, "");
-  try { fs.chmodSync(fakeBash, 0o755); } catch {}
-  env.AUTOCOMMIT_BASH = fakeBash;
 
   const inst = spawnSync(process.execPath, [
     INSTALL, "--agent", "qoder", "--scope", "workspace", "--project", project, "--config", cfg, "--json"
@@ -166,7 +162,7 @@ test("command-flat-claude schema installs, reports status, and uninstalls withou
   const ours = installedJson.hooks.Stop[1].hooks[0];
   assert.strictEqual(ours.type, "command");
   assert.strictEqual(ours.timeout, 30);
-  assert.match(ours.command, /auto-commit\.sh/);
+  assert.match(ours.command, /auto-commit.cjs/);
   assert.strictEqual(installedJson.hooks.enabled, undefined, "qoder must not set hooks.enabled");
 
   const inst2 = spawnSync(process.execPath, [
@@ -182,7 +178,7 @@ test("command-flat-claude schema installs, reports status, and uninstalls withou
   const stObj = JSON.parse(st.stdout);
   assert.strictEqual(stObj.installed, true);
   assert.strictEqual(stObj.hookCount, 1);
-  assert.strictEqual(stObj.bashExists, true);
+  assert.strictEqual(stObj.nodeExists, true);
   assert.strictEqual(stObj.hook.type, "command");
   assert.strictEqual(stObj.hook.timeout, 30);
 
@@ -203,7 +199,6 @@ test("loadProvider for qoder uses only the manual endpoint and ignores ANTHROPIC
   const dir = tmp();
   const notes = [];
   withEnv({
-    AUTOCOMMIT_AGENT: "qoder",
     AUTOCOMMIT_CONFIG: path.join(dir, "missing.json"),
     AUTOCOMMIT_NO_AI: undefined,
     AUTOCOMMIT_LLM_URL: undefined,
@@ -249,20 +244,18 @@ function qoderPayload(repo, extra) {
   });
 }
 
-test("auto-commit.sh commits from QODER_PROJECT_DIR when hook cwd differs", () => {
+test("auto-commit.cjs commits from QODER_PROJECT_DIR when hook cwd differs", () => {
   const repo = initRepo();
   const hookCwd = tmp();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "app.js"), "console.log(1);\n");
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT], {
     cwd: hookCwd,
     encoding: "utf8",
     timeout: 30000,
     input: qoderPayload(repo),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "qoder",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_CONFIG: path.join(state, "missing-config.json"),
       QODER_PROJECT_DIR: repo,
@@ -280,19 +273,17 @@ test("auto-commit.sh commits from QODER_PROJECT_DIR when hook cwd differs", () =
   assert.strictEqual(lastRun.status, "ok");
 });
 
-test("auto-commit.sh skips stop_hook_active:true for qoder", () => {
+test("auto-commit.cjs skips stop_hook_active:true for qoder", () => {
   const repo = initRepo();
   const state = tmp();
   fs.writeFileSync(path.join(repo, "app.js"), "console.log(1);\n");
 
-  const res = spawnSync(BASH, [HOOK], {
+  const res = spawnSync(process.execPath, [HOOK, "--agent", AGENT], {
     cwd: tmp(),
     encoding: "utf8",
     timeout: 30000,
     input: qoderPayload(repo, { stop_hook_active: true }),
     env: cleanEnv({
-      AUTOCOMMIT_AGENT: "qoder",
-      AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_CONFIG: path.join(state, "missing-config.json"),
       QODER_PROJECT_DIR: repo
