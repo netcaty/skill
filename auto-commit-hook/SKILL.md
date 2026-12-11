@@ -44,6 +44,13 @@ and the running hook know their host only through explicit identity.
   `Error:` line and its named fix first.
 - Fix a paused hook with `enable` and a stale copy with an update — never a
   reinstall.
+- **Offer `git init` when install lands on a non-repo**: if a successful
+  `install` prints `Note: ... is not a git repository`, ask the user — in
+  their language, in the same reply as the install report — whether to run
+  `git init` in that directory so the hook can start checkpointing. `git
+  init` is their call, never something you run unprompted; a declined offer
+  is fine (the hook just keeps skipping turns there), and after an accepted
+  one confirm with `status --agent <your-id> --doctor` that `git: ok`.
 
 ## Commands
 
