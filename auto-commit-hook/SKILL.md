@@ -91,7 +91,7 @@ Otherwise close the turn with one question, in the user's language, after the
 install report and safety summary — e.g. "Hook 已装好，但提交信息暂时是
 `chore: update ...` 文件列表。要现在配置模型端点吗？需要 URL 和 model id；
 API key 由你自己写进本地文件，不用发给我。" On yes, follow
-[Prompt-driven setup without exposing the key](#prompt-driven-setup-without-exposing-the-key);
+[setup workflow](#setup workflow);
 on no, say commits use the file list until an endpoint is configured and name
 the phrase that starts setup later (配置 hook / "configure the hook").
 
@@ -100,7 +100,7 @@ session or after a refusal, and skip the offer when the `install` is only an
 update's asset-refresh step. If the user already gave a URL and model in the
 same request, skip the question and start setup.
 
-### Prompt-driven setup without exposing the key
+### setup workflow
 
 1. Ask for the endpoint URL and model id only. **Never ask for the key.**
 2. Create the key file (default `<skill-dir>/llm.key`) empty and private:
@@ -121,12 +121,20 @@ same request, skip the question and start setup.
    ```bash
    bash <skill-dir>/scripts/run.sh config --url <url> --model <model> --key-file "<skill-dir>/llm.key"
    bash <skill-dir>/scripts/run.sh config --show
+   bash <skill-dir>/scripts/run.sh config --test
    ```
 
    `--show` must print `key : (from file) <path>` and
    `keyFile : readable, ...`; it never prints the key. A relative
    `--key-file` is resolved against `config.json`'s directory (usually
    `<skill-dir>`), so `llm.key` and `<skill-dir>/llm.key` both work.
+   `--test` then confirms the endpoint actually answers: it sends one tiny
+   request per configured model, in order, and stops at the first reply. It
+   exits 0 on `result : ok` and non-zero otherwise, so report the failing
+   `model : ... FAILED - <reason>` line verbatim and fix the cause (wrong URL
+   path, rejected key, model id) before saying setup is done. Do not report
+   success on `--show` alone — a config can look complete and still be
+   unreachable. `--test` is read-only and never prints the key.
 5. The hook rereads the file on every Stop; no reinstall or restart is needed.
 
 If the user pastes a key in chat, do not repeat or store it. Tell them to rotate
@@ -136,6 +144,7 @@ Other `config` usage — run all of these yourself; they carry no secret:
 
 ```bash
 bash <skill-dir>/scripts/run.sh config --show
+bash <skill-dir>/scripts/run.sh config --test
 bash <skill-dir>/scripts/run.sh config --url <url> --model <models> --key-file <path>
 bash <skill-dir>/scripts/run.sh config --set <key>=<value>   # noAi, noAiScreen, aiTimeoutMs, aiTotalMs, sourceDir
 bash <skill-dir>/scripts/run.sh config --unset <key>
