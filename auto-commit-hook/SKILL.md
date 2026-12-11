@@ -168,12 +168,6 @@ per key.
   log path and consult [troubleshooting](references/troubleshooting.md) instead
   of reinstalling. If `workspace` resolved to `<skill-dir>`, rerun from the
   target repo or pass `--project <dir>`.
-- Two hosts need a word the user must act on: MiniMax Code keeps **project**
-  hooks off until they are turned on in Settings → Hooks → Project (设置 → 钩子
-  → 项目), and Kimi Code has no project scope at all. Say so in the user's
-  language after installing, and consult
-  [troubleshooting](references/troubleshooting.md) for the per-host schema
-  limits before explaining why something did not run.
 
 ## References
 

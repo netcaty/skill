@@ -221,74 +221,66 @@ resolve_runtime() {
     set_runtime "${AUTOCOMMIT_NODE:-}"
   fi
   if [ -z "$runtime" ]; then
-    local bundled_paths zcode_paths workbuddy_paths codebuddy_paths kimi_paths minimax_paths node_paths agent_paths bundle cand cand_exec
-    bundled_paths=(
-      "${ZCODE_NODE_FALLBACK_EXEC_PATH:-}"
-    )
-    zcode_paths=(
-      "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
-      "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
-      "/c/Program Files/ZCode/ZCode.exe"
-    )
-    # Non-empty even when WorkBuddy is absent: bash 3.2 (macOS) rejects
-    # "${arr[@]}" under `set -u` for a zero-element array.
-    workbuddy_paths=("")
-    while IFS= read -r wb_exe; do
-      [ -n "$wb_exe" ] && workbuddy_paths+=("$wb_exe")
-    done <<EOF
+    # Only the calling host's own Electron main executable is probed —
+    # identity is explicit (AUTOCOMMIT_AGENT), so probing another host's
+    # binary would be a cross-host fallback this hook does not do. A host
+    # without node on PATH and without AUTOCOMMIT_NODE runs without the AI
+    # message helper (deterministic chore: commit-message fallback).
+    local own_paths bundle cand cand_exec
+    case "$agent" in
+      zcode)
+        own_paths=(
+          "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
+          "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
+          "/c/Program Files/ZCode/ZCode.exe"
+        )
+        for bundle in /Applications/ZCode.app "$HOME/Applications/ZCode.app"; do
+          cand_exec=$(app_exec "$bundle") && own_paths+=("$cand_exec")
+        done
+        ;;
+      workbuddy)
+        # Non-empty even when WorkBuddy is absent: bash 3.2 (macOS) rejects
+        # "${arr[@]}" under `set -u` for a zero-element array.
+        own_paths=("")
+        while IFS= read -r wb_exe; do
+          [ -n "$wb_exe" ] && own_paths+=("$wb_exe")
+        done <<EOF
 $(workbuddy_executables)
 EOF
-    codebuddy_paths=(
-      "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
-    )
-    # Kimi Code and MiniMax Code are Electron apps too: their main executable
-    # doubles as Node under ELECTRON_RUN_AS_NODE=1 (verified against both).
-    kimi_paths=(
-      "${LOCALAPPDATA:-}/Programs/Kimi Code/Kimi Code.exe"
-      "/c/Program Files/Kimi Code/Kimi Code.exe"
-    )
-    minimax_paths=(
-      "${LOCALAPPDATA:-}/Programs/MiniMax Code/MiniMax Code.exe"
-      "/c/Program Files/MiniMax Code/MiniMax Code.exe"
-    )
-    for bundle in /Applications/ZCode.app "$HOME/Applications/ZCode.app"; do
-      cand_exec=$(app_exec "$bundle") && zcode_paths+=("$cand_exec")
-    done
-    for bundle in /Applications/WorkBuddy.app "$HOME/Applications/WorkBuddy.app"; do
-      cand_exec=$(app_exec "$bundle") && workbuddy_paths+=("$cand_exec")
-    done
-    for bundle in /Applications/CodeBuddy.app "$HOME/Applications/CodeBuddy.app"; do
-      cand_exec=$(app_exec "$bundle") && codebuddy_paths+=("$cand_exec")
-    done
-    for bundle in "/Applications/Kimi Code.app" "$HOME/Applications/Kimi Code.app"; do
-      cand_exec=$(app_exec "$bundle") && kimi_paths+=("$cand_exec")
-    done
-    for bundle in "/Applications/MiniMax Code.app" "$HOME/Applications/MiniMax Code.app"; do
-      cand_exec=$(app_exec "$bundle") && minimax_paths+=("$cand_exec")
-    done
-    node_paths=(
-      "$HOME/scoop/shims/node.exe"
-      "$HOME/scoop/apps/nodejs-lts/current/node.exe"
-      "$HOME/scoop/apps/nodejs/current/node.exe"
-      "/c/Program Files/nodejs/node.exe"
-      "/opt/homebrew/bin/node"
-      "/usr/local/bin/node"
-    )
-    case "$agent" in
-      workbuddy|codebuddy:*)
-        agent_paths=("${bundled_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}" "${zcode_paths[@]}")
+        ;;
+      codebuddy:*)
+        own_paths=(
+          "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
+        )
+        for bundle in /Applications/CodeBuddy.app "$HOME/Applications/CodeBuddy.app"; do
+          cand_exec=$(app_exec "$bundle") && own_paths+=("$cand_exec")
+        done
         ;;
       kimi)
-        agent_paths=("${bundled_paths[@]}" "${kimi_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
+        # Kimi's main executable doubles as Node under ELECTRON_RUN_AS_NODE=1.
+        own_paths=(
+          "${LOCALAPPDATA:-}/Programs/Kimi Code/Kimi Code.exe"
+          "/c/Program Files/Kimi Code/Kimi Code.exe"
+        )
+        for bundle in "/Applications/Kimi Code.app" "$HOME/Applications/Kimi Code.app"; do
+          cand_exec=$(app_exec "$bundle") && own_paths+=("$cand_exec")
+        done
         ;;
       minimax)
-        agent_paths=("${bundled_paths[@]}" "${minimax_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
+        # Same for MiniMax: main executable as Node under ELECTRON_RUN_AS_NODE=1.
+        own_paths=(
+          "${LOCALAPPDATA:-}/Programs/MiniMax Code/MiniMax Code.exe"
+          "/c/Program Files/MiniMax Code/MiniMax Code.exe"
+        )
+        for bundle in "/Applications/MiniMax Code.app" "$HOME/Applications/MiniMax Code.app"; do
+          cand_exec=$(app_exec "$bundle") && own_paths+=("$cand_exec")
+        done
         ;;
-      zcode|*)
-        agent_paths=("${bundled_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
+      *)
+        own_paths=("")
         ;;
     esac
-    for cand in "${agent_paths[@]}" "${node_paths[@]}"; do
+    for cand in "${own_paths[@]}"; do
       set_runtime "$cand" && break
     done
   fi

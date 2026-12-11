@@ -41,8 +41,9 @@ case "${1:-}" in
     printf 'usage: run.sh <command> [args...]   |   run.sh --print\n'
     printf 'commands: %s\n' "$(list_commands)"
     printf '\n<command> runs scripts/<command>.cjs with a discovered Node runtime\n'
-    printf '(node on PATH, $AUTOCOMMIT_NODE, or the agent app executable started\n'
-    printf 'with ELECTRON_RUN_AS_NODE=1). --print shows that runtime.\n'
+    printf '(node on PATH, $AUTOCOMMIT_NODE, or — when AUTOCOMMIT_AGENT names a\n'
+    printf 'host — that host'"'"'s own app executable started with\n'
+    printf 'ELECTRON_RUN_AS_NODE=1). --print shows that runtime.\n'
     exit 0
     ;;
 esac
@@ -159,16 +160,57 @@ try_runtime "$(command -v node 2>/dev/null || true)"
 [ -n "$runtime" ] || try_runtime "${AUTOCOMMIT_NODE:-}"
 
 if [ -z "$runtime" ]; then
-  candidates=(
-    "${ZCODE_NODE_FALLBACK_EXEC_PATH:-}"
-    "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
-    "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
-    "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
-    "${LOCALAPPDATA:-}/Programs/Kimi Code/Kimi Code.exe"
-    "${LOCALAPPDATA:-}/Programs/MiniMax Code/MiniMax Code.exe"
-    "/c/Program Files/ZCode/ZCode.exe"
-    "/c/Program Files/Kimi Code/Kimi Code.exe"
-    "/c/Program Files/MiniMax Code/MiniMax Code.exe"
+  # Same scoping as the hook: only the calling host's own Electron executable
+  # is probed (AUTOCOMMIT_AGENT names the host), never another host's. Nodes
+  # installed at well-known locations are still fine — they are runtimes, not
+  # another agent's identity.
+  candidates=()
+  case "${AUTOCOMMIT_AGENT:-}" in
+    zcode)
+      candidates=(
+        "${ZCODE_WINDOWS_APP_INSTALL_DIR:-}/ZCode.exe"
+        "${LOCALAPPDATA:-}/Programs/ZCode/ZCode.exe"
+        "/c/Program Files/ZCode/ZCode.exe"
+      )
+      for bundle in /Applications/ZCode.app "$HOME/Applications/ZCode.app"; do
+        exe=$(app_exec "$bundle") && candidates+=("$exe")
+      done
+      ;;
+    workbuddy)
+      while IFS= read -r exe; do
+        [ -n "$exe" ] && candidates+=("$exe")
+      done <<EOF
+$(workbuddy_executables)
+EOF
+      ;;
+    codebuddy:*)
+      candidates=(
+        "${LOCALAPPDATA:-}/Programs/CodeBuddy/CodeBuddy.exe"
+      )
+      for bundle in /Applications/CodeBuddy.app "$HOME/Applications/CodeBuddy.app"; do
+        exe=$(app_exec "$bundle") && candidates+=("$exe")
+      done
+      ;;
+    kimi)
+      candidates=(
+        "${LOCALAPPDATA:-}/Programs/Kimi Code/Kimi Code.exe"
+        "/c/Program Files/Kimi Code/Kimi Code.exe"
+      )
+      for bundle in "/Applications/Kimi Code.app" "$HOME/Applications/Kimi Code.app"; do
+        exe=$(app_exec "$bundle") && candidates+=("$exe")
+      done
+      ;;
+    minimax)
+      candidates=(
+        "${LOCALAPPDATA:-}/Programs/MiniMax Code/MiniMax Code.exe"
+        "/c/Program Files/MiniMax Code/MiniMax Code.exe"
+      )
+      for bundle in "/Applications/MiniMax Code.app" "$HOME/Applications/MiniMax Code.app"; do
+        exe=$(app_exec "$bundle") && candidates+=("$exe")
+      done
+      ;;
+  esac
+  candidates+=(
     "$HOME/scoop/shims/node.exe"
     "$HOME/scoop/apps/nodejs-lts/current/node.exe"
     "$HOME/scoop/apps/nodejs/current/node.exe"
@@ -176,24 +218,6 @@ if [ -z "$runtime" ]; then
     "/opt/homebrew/bin/node"
     "/usr/local/bin/node"
   )
-  while IFS= read -r exe; do
-    [ -n "$exe" ] && candidates+=("$exe")
-  done <<EOF
-$(workbuddy_executables)
-EOF
-  for bundle in /Applications/ZCode.app "$HOME/Applications/ZCode.app"; do
-    exe=$(app_exec "$bundle") && candidates+=("$exe")
-  done
-  for bundle in /Applications/WorkBuddy.app "$HOME/Applications/WorkBuddy.app"; do
-    exe=$(app_exec "$bundle") && candidates+=("$exe")
-  done
-  for bundle in /Applications/CodeBuddy.app "$HOME/Applications/CodeBuddy.app"; do
-    exe=$(app_exec "$bundle") && candidates+=("$exe")
-  done
-  for bundle in "/Applications/Kimi Code.app" "$HOME/Applications/Kimi Code.app" \
-                "/Applications/MiniMax Code.app" "$HOME/Applications/MiniMax Code.app"; do
-    exe=$(app_exec "$bundle") && candidates+=("$exe")
-  done
   for cand in "${candidates[@]}"; do
     try_runtime "$cand" && break
   done
@@ -201,8 +225,9 @@ fi
 
 if [ -z "$runtime" ]; then
   printf 'run.sh: no Node runtime found.\n' >&2
-  printf 'Install Node, or point AUTOCOMMIT_NODE at a working runtime\n' >&2
-  printf '(ZCode.exe / CodeBuddy.exe, or WorkBuddy versions/<ver>/WorkBuddy-app.exe).\n' >&2
+  printf 'Install Node (on PATH or a well-known location), or point\n' >&2
+  printf 'AUTOCOMMIT_NODE at a working runtime. The calling host'"'"'s own app\n' >&2
+  printf 'executable is probed only when AUTOCOMMIT_AGENT names that host.\n' >&2
   printf 'WorkBuddy 5.12+"s install-root WorkBuddy.exe is a launcher, not a runtime.\n' >&2
   exit 127
 fi
