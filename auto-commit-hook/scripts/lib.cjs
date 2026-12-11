@@ -44,7 +44,6 @@ function minimaxHome(home) {
 
 function defineAgent(profile) {
   return Object.freeze(Object.assign({
-    priority: 1000,
     configFormat: "json",
     userScopeOnly: false,
     maxTimeoutMs: 3600000
@@ -54,10 +53,6 @@ function defineAgent(profile) {
 const AGENT_PROFILES = {
   zcode: defineAgent({
     name: "zcode",
-    priority: 20,
-    detect(env) {
-      return !!env.ZCODE_SESSION_ID;
-    },
     installDir(home) {
       return path.join(home, ".zcode", "hooks", "auto-commit");
     },
@@ -71,12 +66,6 @@ const AGENT_PROFILES = {
   }),
   workbuddy: defineAgent({
     name: "workbuddy",
-    priority: 10,
-    detect(env) {
-      // WorkBuddy 5.12 still exports the product name (APP_NAME/APP_PATH/
-      // IS_PACKAGED are the same signal; one is enough).
-      return /\bworkbuddy\b/i.test(env.WORKBUDDY_PRODUCT_NAME || "");
-    },
     installDir(home) {
       return path.join(home, ".workbuddy", "hooks", "auto-commit");
     },
@@ -92,12 +81,9 @@ const AGENT_PROFILES = {
   }),
   claude: defineAgent({
     name: "claude",
-    priority: 30,
-    // CLAUDECODE is set only inside Claude Code; ZCode's CLAUDE_* variables do
-    // not collide with it, and this profile still runs after zcode's.
-    detect(env) {
-      return !!env.CLAUDECODE;
-    },
+    // Claude Code merges user settings with both project files. The hook
+    // command embeds this machine's bash path, so the project scope targets
+    // the personal settings.local.json; settings.json is team-shared.
     installDir(home) {
       return path.join(home, ".claude", "hooks", "auto-commit");
     },
@@ -114,12 +100,8 @@ const AGENT_PROFILES = {
   }),
   qoder: defineAgent({
     name: "qoder",
-    priority: 35,
-    // QODER_PROJECT_DIR exists in the hook env; QODER_CLI is the tool-shell
-    // equivalent. One of the two covers each context.
-    detect(env) {
-      return !!(env.QODER_PROJECT_DIR || env.QODER_CLI);
-    },
+    // Like Claude Code: the hook command embeds this machine's bash path, so
+    // the project scope targets the personal settings.local.json.
     installDir(home) {
       return path.join(home, ".qoder", "hooks", "auto-commit");
     },
@@ -135,10 +117,6 @@ const AGENT_PROFILES = {
   }),
   agy: defineAgent({
     name: "agy",
-    priority: 40,
-    detect(env) {
-      return !!env.ANTIGRAVITY_CONVERSATION_ID;
-    },
     installDir(home) {
       return path.join(home, ".gemini", "hooks", "auto-commit");
     },
@@ -155,12 +133,8 @@ const AGENT_PROFILES = {
   // workspace.additional_dir, so hooks exist at user scope only.
   kimi: defineAgent({
     name: "kimi",
-    priority: 25,
     configFormat: "toml",
     userScopeOnly: true,
-    detect(env) {
-      return !!(env.KIMI_CODE_SESSION_ID || env.KIMI_SESSION_ID);
-    },
     installDir(home) {
       return path.join(kimiHome(home), "hooks", "auto-commit");
     },
@@ -179,11 +153,7 @@ const AGENT_PROFILES = {
   // and all handlers of one event share a 15 s budget.
   minimax: defineAgent({
     name: "minimax",
-    priority: 45,
     maxTimeoutMs: 10000,
-    detect(env) {
-      return !!(env.MINIMAX_PROJECT_DIR || env.MAVIS_PROJECT_DIR);
-    },
     installDir(home) {
       return path.join(minimaxHome(home), "hooks", "auto-commit");
     },
@@ -815,14 +785,14 @@ function stripConfigHooks(config) {
 // commandFlat: WorkBuddy, Claude Code and Qoder use flat hooks.Stop[] with a
 // quoted command string, no hooks.enabled and no events layer, whole-second
 // timeout; statusMessage is only added where it is known to be supported.
-const commandFlat = statusMessage => function (hooks, bash, script, timeoutMs) {
+const commandFlat = statusMessage => function (hooks, agent, bash, script, timeoutMs) {
   if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
     throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
   }
   if (!Array.isArray(hooks.Stop)) hooks.Stop = [];
   const hook = {
     type: "command",
-    command: hookCommandWorkbuddy(bash, script),
+    command: hookCommandWorkbuddy(agent, bash, script),
     timeout: Math.max(1, Math.round(timeoutMs / 1000))
   };
   if (statusMessage) hook.statusMessage = statusMessage;
@@ -835,7 +805,7 @@ const HOOK_SCHEMA_WRITERS = {
   "command-flat-claude": commandFlat("Running Auto-commit Hook"),
   // Antigravity (agy): top-level named hook map, flat Stop[] handler list,
   // whole-second timeout.
-  "named-flat"(config, bash, script, timeoutMs) {
+  "named-flat"(config, agent, bash, script, timeoutMs) {
     if (config[AGY_HOOK_NAME] !== undefined && !isPlainObject(config[AGY_HOOK_NAME])) {
       throw new Error("Existing '" + AGY_HOOK_NAME + "' value is not a JSON object; refusing to modify it");
     }
@@ -848,7 +818,7 @@ const HOOK_SCHEMA_WRITERS = {
     if (spec.enabled === false) delete spec.enabled;
     spec.Stop.push({
       type: "command",
-      command: hookCommandAgy(bash, script),
+      command: hookCommandAgy(agent, bash, script),
       timeout: Math.max(1, Math.round(timeoutMs / 1000))
     });
     return config;
@@ -883,7 +853,7 @@ const HOOK_SCHEMA_WRITERS = {
   // nothing without a top-level "enabled": true, and the handler schema is
   // narrower — no statusMessage, and timeout must be an integer 1..10 seconds
   // (a handler outside that range is rejected and never runs).
-  "command-flat-minimax"(hooks, bash, script, timeoutMs) {
+  "command-flat-minimax"(hooks, agent, bash, script, timeoutMs) {
     if (hooks.Stop !== undefined && !Array.isArray(hooks.Stop)) {
       throw new Error("Existing 'hooks.Stop' value is not an array; refusing to modify it");
     }
@@ -892,7 +862,7 @@ const HOOK_SCHEMA_WRITERS = {
       hooks: [{
         type: "command",
         name: "auto-commit",
-        command: hookCommandWorkbuddy(bash, script),
+        command: hookCommandWorkbuddy(agent, bash, script),
         timeout: minimaxTimeoutSeconds(timeoutMs)
       }]
     });
@@ -902,11 +872,11 @@ const HOOK_SCHEMA_WRITERS = {
   // (event / matcher / command / timeout only — one extra key drops the whole
   // array), so no name or status field is written; the timeout is whole
   // seconds within 1..600.
-  "toml-array"(state, bash, script, timeoutMs) {
+  "toml-array"(state, agent, bash, script, timeoutMs) {
     state.entries.push({
       fields: [
         ["event", "Stop"],
-        ["command", hookCommandKimi(bash, script, "kimi")],
+        ["command", hookCommandKimi(agent, bash, script)],
         ["timeout", Math.min(600, Math.max(1, Math.round(timeoutMs / 1000)))]
       ]
     });
@@ -930,14 +900,14 @@ function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
     if (!state) throw new Error("Config root is not a Kimi TOML document; refusing to modify it");
     tomlGuard(state, "(config)");
     stripConfigHooks(config);
-    return writer(state, bash, script, timeoutMs);
+    return writer(state, agent, bash, script, timeoutMs);
   }
   if (profile.hookSchema === "named-flat") {
     if (!isPlainObject(config)) {
       throw new Error("Config root is not a JSON object; refusing to modify it");
     }
     stripConfigHooks(config);
-    return writer(config, bash, script, timeoutMs);
+    return writer(config, agent, bash, script, timeoutMs);
   }
   if (config.hooks !== undefined &&
       (config.hooks === null || typeof config.hooks !== "object" || Array.isArray(config.hooks))) {
@@ -945,7 +915,7 @@ function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
   }
   if (!config.hooks) config.hooks = {};
   stripOurHooks(config.hooks);
-  const result = writer(config.hooks, bash, script, timeoutMs);
+  const result = writer(config.hooks, agent, bash, script, timeoutMs);
   // MiniMax runs nothing from the user file unless the document itself is
   // enabled; the project file ignores both switch fields and is gated by the
   // app's own per-project enablement state instead.
@@ -960,45 +930,56 @@ function winSlashPath(p) {
 }
 
 // A single shell string with quoted, forward-slash paths (verified against a
-// real .workbuddy/settings.json entry).
-function hookCommandWorkbuddy(bash, script) {
-  return '"' + winSlashPath(bash) + '" "' + winSlashPath(script) + '"';
+// real .workbuddy/settings.json entry). Every registration bakes the agent id
+// in: there is no env detection, so the hook command itself is the identity.
+function hookCommandWorkbuddy(agent, bash, script) {
+  const body = '"' + winSlashPath(bash) + '" "' + winSlashPath(script) + '"';
+  return agentPrefix(agent, process.platform !== "win32") + body;
 }
 
 // Antigravity executes command hooks via `cmd /c` on Windows and `sh -c` on
 // Unix. On Windows, `cmd /c "exe" "arg"` fails because cmd strips the first
 // and last quote when >2 quotes appear; unquoted paths (when safe) or
 // `call "exe" "arg"` avoid that parsing quirk.
-function hookCommandAgy(bash, script) {
+function hookCommandAgy(agent, bash, script) {
   const b = winSlashPath(bash);
   const s = winSlashPath(script);
+  let body;
   if (process.platform === "win32") {
     const needsQuote = v => /[\s"&|<>^()%!]/.test(v);
-    if (!needsQuote(b) && !needsQuote(s)) return b + " " + s;
-    return 'call "' + b + '" "' + s + '"';
+    body = (!needsQuote(b) && !needsQuote(s)) ? b + " " + s
+      : 'call "' + b + '" "' + s + '"';
+  } else {
+    body = '"' + b + '" "' + s + '"';
   }
-  return '"' + b + '" "' + s + '"';
+  return agentPrefix(agent, process.platform === "win32") + body;
+}
+
+// Prefix that exports the agent id before the hook command. POSIX form is an
+// env assignment; the Windows form (`set ... &&` / `cmd /c set`) survives
+// cmd.exe, which Claude Code, Qoder, Kimi and MiniMax use for hook commands.
+function agentPrefix(agent, cmdShell) {
+  if (cmdShell) {
+    return 'set "AUTOCOMMIT_AGENT=' + agent + '" && call ';
+  }
+  return "AUTOCOMMIT_AGENT=" + agent + " ";
 }
 
 // Kimi Code runs the command through its host process spawn with shell:true,
 // which is cmd.exe on Windows. A POSIX path (/c/...) is not resolvable there
 // and an unquoted path with a space breaks, so the Windows form uses
-// forward-slash native paths and always quotes them. The `set ... &&` prefix
-// exports the agent id: Kimi hands hook processes the parent environment
-// without a session marker, so the hook would otherwise report "unknown".
-function hookCommandKimi(bash, script, agent) {
+// forward-slash native paths and always quotes them.
+function hookCommandKimi(agent, bash, script) {
   const b = winSlashPath(bash);
   const s = winSlashPath(script);
-  if (process.platform !== "win32") {
-    return "AUTOCOMMIT_AGENT=" + agent + ' "' + b + '" "' + s + '"';
-  }
-  return 'set "AUTOCOMMIT_AGENT=' + agent + '" && call "' + b + '" "' + s + '"';
+  return agentPrefix(agent, process.platform === "win32") +
+    '"' + b + '" "' + s + '"';
 }
 
 function hookCommandForAgent(agent, bash, script) {
-  if (agent === "agy") return hookCommandAgy(bash, script);
-  if (agent === "kimi") return hookCommandKimi(bash, script, agent);
-  return hookCommandWorkbuddy(bash, script);
+  if (agent === "agy") return hookCommandAgy(agent, bash, script);
+  if (agent === "kimi") return hookCommandKimi(agent, bash, script);
+  return hookCommandWorkbuddy(agent, bash, script);
 }
 
 function findBash(agent) {

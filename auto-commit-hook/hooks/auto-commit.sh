@@ -26,43 +26,15 @@ fi
 script_dir=$(cd "$(dirname "$script_path")" 2>/dev/null && pwd)
 
 # --- Host agent -------------------------------------------------------------
-# Identified by plain parameter expansion - no subprocess, no process scan. The
-# marker table mirrors AGENT_PROFILES in scripts/lib.cjs (the authoritative
-# source): the minimal brand-specific markers per agent, in priority order. An
-# agent with no matching row stays "unknown" unless AUTOCOMMIT_AGENT was pre-set.
-# codebuddy has no install profile; its row only selects the runtime binary.
-#
-# AUTOCOMMIT_AGENT wins over the table. The installer writes it into the
-# registered command for hosts that export no marker to hook processes (Kimi
-# Code), and that registration is authoritative: a Kimi hook launched from a
-# terminal that still carries ZCode or Claude markers must not be mistaken for
-# another host, or it would report the wrong agent and read the wrong project
-# directory. Manual hook runs may still set it by hand.
-agent=unknown
-if [ -n "${AUTOCOMMIT_AGENT:-}" ]; then
-  agent=$AUTOCOMMIT_AGENT
-else
-  while IFS='|' read -r name vars && [ -n "$name" ]; do
-    for marker in $vars; do
-      if [ -n "${!marker:-}" ]; then
-        case "$name" in
-          codebuddy) agent="codebuddy:${CODEBUDDY_HOST:-codebuddy}" ;;
-          *) agent=$name ;;
-        esac
-        break 2
-      fi
-    done
-  done <<'EOF'
-workbuddy|WORKBUDDY_PRODUCT_NAME
-zcode|ZCODE_SESSION_ID
-kimi|KIMI_CODE_SESSION_ID KIMI_SESSION_ID
-claude|CLAUDECODE
-qoder|QODER_PROJECT_DIR QODER_CLI
-agy|ANTIGRAVITY_CONVERSATION_ID
-minimax|MINIMAX_PROJECT_DIR MAVIS_PROJECT_DIR
-codebuddy|CODEBUDDY_HOST CODEBUDDY_COPILOT_INTERNET_ENVIRONMENT
-EOF
+# Identity comes from the registration, not the environment: install.cjs bakes
+# AUTOCOMMIT_AGENT into the registered command, so the id here is authoritative
+# even when the parent environment carries another host's markers. Manual hook
+# runs may set it by hand. No id means no identity — exit silently rather than
+# guess (the agy EXIT trap below still fires its allow response).
+if [ -z "${AUTOCOMMIT_AGENT:-}" ]; then
+  exit 0
 fi
+agent=$AUTOCOMMIT_AGENT
 
 AUTOCOMMIT_AGENT=$agent
 export AUTOCOMMIT_AGENT
@@ -303,11 +275,8 @@ EOF
       "/usr/local/bin/node"
     )
     case "$agent" in
-      workbuddy)
+      workbuddy|codebuddy:*)
         agent_paths=("${bundled_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}" "${zcode_paths[@]}")
-        ;;
-      codebuddy:*)
-        agent_paths=("${bundled_paths[@]}" "${codebuddy_paths[@]}" "${workbuddy_paths[@]}" "${zcode_paths[@]}")
         ;;
       kimi)
         agent_paths=("${bundled_paths[@]}" "${kimi_paths[@]}" "${zcode_paths[@]}" "${workbuddy_paths[@]}" "${codebuddy_paths[@]}")
