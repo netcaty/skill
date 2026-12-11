@@ -23,8 +23,10 @@ Kimi Code (`kimi`) and MiniMax Code (`minimax`). `--agent` overrides detection.
 
 ## Rules
 
-- **Check live state first**: run `bash <skill-dir>/scripts/run.sh status --all`
-  before answering. Run `status --doctor` before explaining missing commits, and
+- **Check live state first**: run `bash <skill-dir>/scripts/run.sh status`
+  before answering — it reports only the detected host's own config. Add
+  `--scope workspace` when the hook was installed at workspace scope. Run
+  `status --doctor` before explaining missing commits, and
   `status --update` before reporting drift.
 - **Do not read or analyze `hooks/` or `scripts/`** during normal usage; rely on
   this guide, `references/`, and command output.
@@ -50,7 +52,8 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
   - A successful install is only half the request: then make the endpoint
     offer in [Offer configuration after install](#offer-configuration-after-install).
 - **Inspect & diagnose**:
-  - `status` (current scope) | `status --all` | `status --all --json`
+  - `status` (detected host, current scope) | `status --all` (every supported
+    host's config; cross-host diagnostics only) | `--json` for machines
   - `status --doctor` (runtime blockers)
   - `status --update [--source <checkout>]` (drift vs source)
 - **Pause / resume** (keeps host config; takes effect on next Stop):
@@ -87,11 +90,10 @@ endpoint shows a real `url`, a `key` (`(from file) ...` with
 `(not configured)`), with no endpoint `warning :` line. If it is complete, say
 AI commit messages are already configured and stop.
 
-Otherwise close the turn with one question, in the user's language, after the
-install report and safety summary — e.g. "Hook 已装好，但提交信息暂时是
+Otherwise close the turn with one question, in the user's language, after the install report and safety summary — e.g. "Hook 已装好，但提交信息暂时是
 `chore: update ...` 文件列表。要现在配置模型端点吗？需要 URL 和 model id；
 API key 由你自己写进本地文件，不用发给我。" On yes, follow
-[setup workflow](#setup workflow);
+[setup workflow](#setup-workflow);
 on no, say commits use the file list until an endpoint is configured and name
 the phrase that starts setup later (配置 hook / "configure the hook").
 

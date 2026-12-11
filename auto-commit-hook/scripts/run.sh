@@ -31,7 +31,7 @@ list_commands() {
 usage() {
   printf 'usage: run.sh <command> [args...]   |   run.sh --print\n' >&2
   printf 'commands: %s\n' "$(list_commands)" >&2
-  printf 'example: run.sh status --all\n' >&2
+  printf 'example: run.sh status\n' >&2
 }
 
 print_only=0
