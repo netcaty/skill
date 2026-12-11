@@ -114,44 +114,27 @@ same request, skip the question and start setup.
    Never truncate an existing key file: it may already hold the key.
 
 3. Tell the user to write the key into that file with their own editor or
-   terminal — not in chat — and to say when it is saved. Do not run `cat`,
-   `head`, `tail`, `grep`, or any other command that prints the file.
+   terminal — not in chat — and to say when it is saved.
+   
 4. Save the endpoint by reference and verify:
 
    ```bash
    bash <skill-dir>/scripts/run.sh config --url <url> --model <model> --key-file "<skill-dir>/llm.key"
-   bash <skill-dir>/scripts/run.sh config --show
    bash <skill-dir>/scripts/run.sh config --test
    ```
 
-   `--show` must print `key : (from file) <path>` and
-   `keyFile : readable, ...`; it never prints the key. A relative
-   `--key-file` is resolved against `config.json`'s directory (usually
-   `<skill-dir>`), so `llm.key` and `<skill-dir>/llm.key` both work.
    `--test` then confirms the endpoint actually answers: it sends one tiny
    request per configured model, in order, and stops at the first reply. It
    exits 0 on `result : ok` and non-zero otherwise, so report the failing
    `model : ... FAILED - <reason>` line verbatim and fix the cause (wrong URL
-   path, rejected key, model id) before saying setup is done. Do not report
-   success on `--show` alone — a config can look complete and still be
-   unreachable. `--test` is read-only and never prints the key.
+   path, rejected key, model id) before saying setup is done.
+   
 5. The hook rereads the file on every Stop; no reinstall or restart is needed.
 
 If the user pastes a key in chat, do not repeat or store it. Tell them to rotate
 it and put the new key in the file.
 
-Other `config` usage — run all of these yourself; they carry no secret:
-
-```bash
-bash <skill-dir>/scripts/run.sh config --show
-bash <skill-dir>/scripts/run.sh config --test
-bash <skill-dir>/scripts/run.sh config --url <url> --model <models> --key-file <path>
-bash <skill-dir>/scripts/run.sh config --set <key>=<value>   # noAi, noAiScreen, aiTimeoutMs, aiTotalMs, sourceDir
-bash <skill-dir>/scripts/run.sh config --unset <key>
-bash <skill-dir>/scripts/run.sh config --clear
-```
-
-Never run `--key`; it exists only for a human working locally. For CI or a
+For CI or a
 pre-set environment, `AUTOCOMMIT_LLM_KEY_FILE` (path) or `AUTOCOMMIT_LLM_KEY`
 can come from the host environment, leaving only `--url` and `--model` to save.
 
