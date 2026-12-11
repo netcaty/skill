@@ -11,8 +11,8 @@ function main() {
       "",
       "Options:",
       "  --agent zcode|workbuddy|claude|agy|qoder|kimi|minimax",
-      "                           Target agent's config format; auto-detected from",
-      "                           the session environment when omitted",
+      "                           Target agent's config format (required; pass the",
+      "                           calling agent's own id)",
       "  --scope workspace|user   Config scope (default: user)",
       "  --project <dir>          Workspace root (default: CODEBUDDY_PROJECT_DIR /",
       "                           CLAUDE_PROJECT_DIR / ZCODE_PROJECT_DIR / cwd)",
@@ -78,7 +78,6 @@ function main() {
 
   const result = {
     agent: opts.agent,
-    agentSource: opts.agentSource,
     scope: opts.scope,
     project,
     configPath: cfgPath,
@@ -110,9 +109,7 @@ function main() {
   }
 
   console.log((opts.dryRun ? "Would install" : "Installed") +
-    " auto-commit Stop hook (" + opts.agent +
-    (opts.agentSource === "detected" ? ", detected from environment" : "") +
-    ", " + opts.scope + " scope)");
+    " auto-commit Stop hook (" + opts.agent + ", " + opts.scope + " scope)");
   console.log("  config : " + cfgPath);
   console.log("  scripts: " + script);
   console.log("  bash   : " + bash);

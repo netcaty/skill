@@ -82,22 +82,17 @@ function run(script, args, env) {
 
 // --- detection ---------------------------------------------------------------
 
-test("detectAgent identifies kimi and minimax from their own markers only", () => {
+test("parseArgs takes an explicit --agent; kimi/minimax markers are irrelevant", () => {
   const lib = require(LIB);
   withEnv({ KIMI_CODE_SESSION_ID: "session-1" }, () => {
-    assert.strictEqual(lib.detectAgent(), "kimi");
-  });
-  withEnv({ KIMI_SESSION_ID: "session-1" }, () => {
-    assert.strictEqual(lib.detectAgent(), "kimi");
+    assert.strictEqual(lib.parseArgs(["--agent", "kimi"]).agent, "kimi");
   });
   withEnv({ MINIMAX_PROJECT_DIR: "C:/src/project" }, () => {
-    assert.strictEqual(lib.detectAgent(), "minimax");
-  });
-  withEnv({ MAVIS_PROJECT_DIR: "C:/src/project" }, () => {
-    assert.strictEqual(lib.detectAgent(), "minimax");
+    assert.strictEqual(lib.parseArgs(["--agent", "minimax"]).agent, "minimax");
   });
 
-  // Secondary variables must not select an agent.
+  // Secondary variables select nothing — and neither does their absence:
+  // the caller states its identity on every command.
   for (const env of [
     { KIMI_CODE_HOME: "C:/Users/test/.kimi-code" },
     { KIMI_SHELL_PATH: "C:/Program Files/Git/bin/bash.exe" },
@@ -107,26 +102,28 @@ test("detectAgent identifies kimi and minimax from their own markers only", () =
     { MINIMAX_API_KEY: "sk-test" }
   ]) {
     withEnv(env, () => {
-      assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT, JSON.stringify(env));
+      assert.throws(() => lib.parseArgs([]), /no --agent given/, JSON.stringify(env));
     });
   }
 });
 
-test("kimi outranks claude and minimax in the shared priority order", () => {
+test("the caller picks kimi or claude explicitly when both markers are visible", () => {
   const lib = require(LIB);
-  // A Claude session inside a Kimi terminal keeps CLAUDECODE; kimi wins.
+  // A Claude session inside a Kimi terminal keeps CLAUDECODE; both choices
+  // are valid and explicit.
   withEnv({ KIMI_CODE_SESSION_ID: "s1", CLAUDECODE: "1" }, () => {
-    assert.strictEqual(lib.detectAgent(), "kimi");
+    assert.strictEqual(lib.parseArgs(["--agent", "kimi"]).agent, "kimi");
+    assert.strictEqual(lib.parseArgs(["--agent", "claude"]).agent, "claude");
   });
   // MiniMax hook env also carries CLAUDE_PROJECT_DIR, but never CLAUDECODE.
   withEnv({
     MINIMAX_PROJECT_DIR: "C:/src/project",
     CLAUDE_PROJECT_DIR: "C:/src/project"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), "minimax");
+    assert.strictEqual(lib.parseArgs(["--agent", "minimax"]).agent, "minimax");
   });
   withEnv({ MINIMAX_PROJECT_DIR: "C:/src/project", CLAUDECODE: "1" }, () => {
-    assert.strictEqual(lib.detectAgent(), "claude");
+    assert.strictEqual(lib.parseArgs(["--agent", "claude"]).agent, "claude");
   });
 });
 

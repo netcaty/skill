@@ -18,15 +18,22 @@ when no model is available). Excludes obvious sensitive files and always exits
 `git` and `bash` (Git Bash on Windows); `run.sh` discovers Node or the agent's
 real Electron executable automatically.
 
-Supported hosts: ZCode, WorkBuddy, Claude Code, Antigravity (`agy`), Qoder,
-Kimi Code (`kimi`) and MiniMax Code (`minimax`). `--agent` overrides detection.
+Supported hosts (the `--agent` value each one passes): ZCode (`zcode`),
+WorkBuddy (`workbuddy`), Claude Code (`claude`), Antigravity (`agy`), Qoder
+(`qoder`), Kimi Code (`kimi`) and MiniMax Code (`minimax`). Every command
+requires `--agent`: commands never guess the host from the environment, so
+you must state your own identity.
 
 ## Rules
 
-- **Check live state first**: run `bash <skill-dir>/scripts/run.sh status`
-  before answering — it reports only the detected host's own config. Add
-  `--scope workspace` when the hook was installed at workspace scope. Run
-  `status --doctor` before explaining missing commits, and
+- **Always pass `--agent` with your own host id** on every `run.sh` command
+  (`install --agent zcode`, `status --agent minimax`, ...). You know who you
+  are; the scripts deliberately do not auto-detect — tool shells export no
+  reliable markers and a silent guess reports the wrong host.
+- **Check live state first**: run `bash <skill-dir>/scripts/run.sh status
+  --agent <your-id>` before answering — it reports only your own host's
+  config. Add `--scope workspace` when the hook was installed at workspace
+  scope. Run `status --doctor` before explaining missing commits, and
   `status --update` before reporting drift.
 - **Do not read or analyze `hooks/` or `scripts/`** during normal usage; rely on
   this guide, `references/`, and command output.
@@ -46,25 +53,25 @@ Run `bash <skill-dir>/scripts/run.sh <command> [options]`:
     session project/cwd or `--project <dir>`). Installing both scopes commits
     twice per turn and is refused unless `--force`. Kimi Code has no project
     hook file, so `--agent kimi --scope workspace` is refused.
-  - `--agent <agent>` overrides host detection; `--config <file>`,
+  - `--agent <agent>` is required and names the calling host; `--config <file>`,
     `--timeout <ms>` (default 30000), `--dry-run`. MiniMax Code rejects a
     handler timeout above 10 s, so its install clamps to 10 s and says so.
   - A successful install is only half the request: then make the endpoint
     offer in [Offer configuration after install](#offer-configuration-after-install).
-- **Inspect & diagnose**:
-  - `status` (detected host, current scope) | `status --all` (every supported
+- **Inspect & diagnose** (all take `--agent <your-id>`):
+  - `status` (your host, current scope) | `status --all` (every supported
     host's config; cross-host diagnostics only) | `--json` for machines
   - `status --doctor` (runtime blockers)
   - `status --update [--source <checkout>]` (drift vs source)
 - **Pause / resume** (keeps host config; takes effect on next Stop):
-  `disable` | `enable`
+  `disable --agent <your-id>` | `enable --agent <your-id>`
 - **Uninstall** (removes only auto-commit entries; `--purge` also deletes
   copied scripts while keeping `backups/`):
-  `uninstall [--agent <agent> --scope workspace --purge]`
+  `uninstall --agent <your-id> [--scope workspace --purge]`
 - **Update the installed skill**:
   1. Refresh `<skill-dir>`: run `bash install.sh` from the checkout, or
      `curl -fsSL https://raw.githubusercontent.com/netcaty/skill/main/install.sh | bash`.
-  2. Refresh hook assets: `bash <skill-dir>/scripts/run.sh install`.
+  2. Refresh hook assets: `bash <skill-dir>/scripts/run.sh install --agent <your-id>`.
   3. Confirm `up to date` on both lines with `status --update`.
   Hook assets apply on the next Stop; `SKILL.md`, `references/`, and
   `scripts/` changes apply in a new session.

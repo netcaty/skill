@@ -70,26 +70,28 @@ function withEnv(patch, fn) {
   }
 }
 
-test("detectAgent identifies agy only from ANTIGRAVITY_CONVERSATION_ID and yields to claude", () => {
+test("parseArgs takes an explicit --agent; agy markers are irrelevant to it", () => {
   const lib = require(LIB);
   withEnv({
     ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), "agy");
+    assert.strictEqual(lib.parseArgs(["--agent", "agy"]).agent, "agy");
   });
 
   withEnv({
     ANTIGRAVITY_AGENT: "1",
     AGY_CLI: "1"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT);
+    assert.throws(() => lib.parseArgs([]), /no --agent given/);
   });
 
   withEnv({
     ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d",
     CLAUDECODE: "1"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), "claude");
+    // The caller chooses, even when two hosts' markers are visible.
+    assert.strictEqual(lib.parseArgs(["--agent", "claude"]).agent, "claude");
+    assert.strictEqual(lib.parseArgs(["--agent", "agy"]).agent, "agy");
   });
 });
 

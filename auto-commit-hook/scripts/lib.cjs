@@ -21,11 +21,10 @@ const ASSET_FILES = [SCRIPT_NAME, HELPER_NAME];
 // in the detection table of hooks/auto-commit.sh. LLM access is not per-agent:
 // it is always the manual endpoint in config.json / AUTOCOMMIT_LLM_*.
 //
-// Detection uses one brand-specific variable per agent; priority decides ties
-// when two hosts are visible at once (for example Claude Code inside a ZCode
-// terminal). Qoder needs two because the hook env and the tool shell differ.
+// Agent profiles are selected by an explicit --agent flag; there is no
+// environment auto-detection (see parseArgs). The AGY_HOOK_* constants are
+// consumed further down.
 
-const FALLBACK_AGENT = "zcode";
 const AGY_HOOK_NAME = "auto-commit";
 const AGY_HOOK_EVENTS = new Set([
   "SessionStart", "PreToolUse", "PostToolUse",
@@ -206,27 +205,21 @@ function getAgentProfile(agent) {
 
 // Each agent gets its own asset copy, so uninstalling one never breaks the others.
 function installDir(agent) {
-  const profile = getAgentProfile(agent) || AGENT_PROFILES[FALLBACK_AGENT];
-  return profile.installDir(os.homedir());
+  return getAgentProfile(agent).installDir(os.homedir());
 }
 function installScript(agent) { return path.join(installDir(agent), SCRIPT_NAME); }
 function installHelper(agent) { return path.join(installDir(agent), HELPER_NAME); }
 function stateFile(agent) { return path.join(installDir(agent), "install-state.json"); }
 
 // Same one-marker-per-agent table as hooks/auto-commit.sh; keep both in sync.
-function detectAgent() {
-  const profiles = Object.values(AGENT_PROFILES).sort((a, b) => a.priority - b.priority);
-  for (const profile of profiles) {
-    if (profile.detect(process.env)) return profile.name;
-  }
-  return FALLBACK_AGENT;
-}
+// There is no automatic detection: tool shells export no reliable markers and
+// a silent fallback reports the wrong host, so the caller states its identity
+// with --agent instead.
 
 function parseArgs(argv) {
   const opts = {
     scope: "user",
     agent: "",
-    agentSource: "",
     project: "",
     config: "",
     source: "",
@@ -290,10 +283,8 @@ function parseArgs(argv) {
     throw new Error("--scope must be workspace or user");
   }
   if (!opts.agent) {
-    opts.agent = detectAgent();
-    opts.agentSource = "detected";
-  } else {
-    opts.agentSource = "flag";
+    throw new Error("no --agent given. Pass the calling agent's own id: " +
+      AGENTS.join(", "));
   }
   if (!AGENTS.includes(opts.agent)) {
     throw new Error("--agent must be one of: " + AGENTS.join(", "));
@@ -343,7 +334,7 @@ function projectDir(opts) {
 
 function configPath(opts) {
   if (opts.config) return path.resolve(opts.config);
-  const profile = getAgentProfile(opts.agent) || AGENT_PROFILES[FALLBACK_AGENT];
+  const profile = getAgentProfile(opts.agent);
   const paths = profile.configPaths(projectDir(opts), os.homedir());
   return opts.scope === "user" ? paths.user : paths.workspace;
 }
@@ -931,7 +922,7 @@ function minimaxTimeoutSeconds(timeoutMs) {
 }
 
 function ensureStopHook(config, bash, script, timeoutMs, agent, scope) {
-  const profile = getAgentProfile(agent) || AGENT_PROFILES[FALLBACK_AGENT];
+  const profile = getAgentProfile(agent);
   const writer = HOOK_SCHEMA_WRITERS[profile.hookSchema];
   if (!writer) throw new Error("Unknown hook schema: " + profile.hookSchema);
   if (profile.configFormat === "toml") {
@@ -1652,12 +1643,12 @@ function hookSummary(hook) {
 
 // Only exports consumed by scripts/*.cjs or tests/*.test.cjs are listed.
 module.exports = {
-  SKILL_ROOT, ASSET_DIR, ASSET_FILES, FALLBACK_AGENT, AGENTS,
+  SKILL_ROOT, ASSET_DIR, ASSET_FILES, AGENTS,
   skillInstallDir, userConfigFile, readUserConfig, maskSecret, normalizeModels,
   validateConfigValue, writeUserConfig, effectiveConfig, USER_CONFIG_KNOWN_KEYS,
   resolveKeyFile, normalizeKeyFile, keyFileStatus, KEY_FILE_MAX_BYTES,
   compareDirs, resolveSourceDir,
-  parseArgs, detectAgent, projectDir,
+  parseArgs, projectDir,
   installDir, installScript, installHelper, stateFile,
   configPath, otherConfigPath, configFormat, readConfig, writeConfig, isFile,
   previousEnabledValue, restoreEnabledValue, configIsEmpty,

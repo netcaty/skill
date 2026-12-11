@@ -70,32 +70,36 @@ function withEnv(patch, fn) {
   }
 }
 
-test("detectAgent identifies qoder from its two context markers and yields to claude", () => {
+test("parseArgs takes an explicit --agent; environment markers are irrelevant", () => {
   const lib = require(LIB);
+  // The marker environments that used to drive detection now only document
+  // what hosts export; the caller states its identity instead.
   withEnv({
     QODER_PROJECT_DIR: "C:/src/skill",
     CLAUDE_PROJECT_DIR: "C:/src/skill"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), "qoder");
+    assert.strictEqual(lib.parseArgs(["--agent", "qoder"]).agent, "qoder");
+    assert.strictEqual(lib.parseArgs(["--agent", "claude"]).agent, "claude");
   });
 
   // The tool-shell env has QODER_CLI but no QODER_PROJECT_DIR.
   withEnv({
     QODER_CLI: "1"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), "qoder");
+    assert.strictEqual(lib.parseArgs(["--agent", "qoder"]).agent, "qoder");
   });
 
-  // A Claude session inside a Qoder terminal keeps CLAUDECODE; claude wins.
+  // A Claude session inside a Qoder terminal keeps CLAUDECODE; the caller
+  // still chooses, explicitly.
   withEnv({
     QODER_PROJECT_DIR: "C:/src/skill",
     CLAUDECODE: "1"
   }, () => {
-    assert.strictEqual(lib.detectAgent(), "claude");
+    assert.strictEqual(lib.parseArgs(["--agent", "claude"]).agent, "claude");
   });
 
   withEnv({}, () => {
-    assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT);
+    assert.throws(() => lib.parseArgs([]), /no --agent given/);
   });
 });
 

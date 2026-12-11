@@ -16,7 +16,7 @@ function main() {
       "",
       "Options:",
       "  --agent zcode|workbuddy|claude|agy|qoder",
-      "                                  Target agent (default: auto-detected)",
+      "                                  Target agent (required)",
       "  --project <dir>                 Workspace root, used to find an installed",
       "                                  workspace-scope registration",
       "  --dry-run                       Print the planned change without writing",
@@ -34,7 +34,6 @@ function main() {
 
   const result = {
     agent: opts.agent,
-    agentSource: opts.agentSource,
     disabled: true,
     already: !!existing,
     since: data.at,

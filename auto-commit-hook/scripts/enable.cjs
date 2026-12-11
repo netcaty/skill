@@ -15,7 +15,7 @@ function main() {
       "",
       "Options:",
       "  --agent zcode|workbuddy|claude|agy|qoder",
-      "                                  Target agent (default: auto-detected)",
+      "                                  Target agent (required)",
       "  --dry-run                       Print the planned change without writing",
       "  --json                          Machine-readable result"
     ].join("\n"));
@@ -27,7 +27,6 @@ function main() {
     : lib.clearPause(opts.agent);
   const result = {
     agent: opts.agent,
-    agentSource: opts.agentSource,
     enabled: true,
     wasDisabled,
     pauseFile: lib.pauseFile(opts.agent),

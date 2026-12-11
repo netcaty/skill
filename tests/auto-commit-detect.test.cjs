@@ -1,6 +1,6 @@
-// Detection contract: one brand-specific variable per agent (Qoder needs two
-// because hook and tool-shell envs differ). Extra host variables must not
-// change the result.
+// Agent selection contract: no environment auto-detection — parseArgs
+// requires an explicit --agent flag naming the calling host, and rejects
+// unknown ids. Host variables in the environment are irrelevant to it.
 "use strict";
 
 const { test } = require("node:test");
@@ -11,7 +11,7 @@ const LIB = path.join(__dirname, "..", "auto-commit-hook", "scripts", "lib.cjs")
 const lib = require(LIB);
 
 const MANAGED =
-  /^(ANTHROPIC_|ANTIGRAVITY_|AGY_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_|QODER)/i;
+  /^(ANTHROPIC_|ANTIGRAVITY_|AGY_|AUTOCOMMIT_|CLAUDE|WORKBUDDY_|ZCODE_|CODEBUDDY_|QODER|KIMI|MINIMAX|MAVIS)/i;
 
 // Start from a host-free environment, then apply the case.
 function withEnv(extra, fn) {
@@ -39,65 +39,54 @@ function withEnv(extra, fn) {
   }
 }
 
-test("each agent has one unique detection variable", () => {
-  const cases = [
-    ["workbuddy", { WORKBUDDY_PRODUCT_NAME: "WorkBuddy" }],
-    ["zcode", { ZCODE_SESSION_ID: "session-1" }],
-    ["claude", { CLAUDECODE: "1" }],
-    ["qoder", { QODER_PROJECT_DIR: "C:/src/project" }],
-    ["qoder", { QODER_CLI: "1" }],
-    ["agy", { ANTIGRAVITY_CONVERSATION_ID: "conversation-1" }]
-  ];
-  for (const [expected, env] of cases) {
-    withEnv(env, () => {
-      assert.strictEqual(lib.detectAgent(), expected, JSON.stringify(env));
-    });
-  }
-});
-
-test("secondary host variables do not select an agent", () => {
-  const ignored = [
-    { WORKBUDDY_APP_NAME: "WorkBuddy" },
-    { WORKBUDDY_APP_PATH: "C:/Program Files/WorkBuddy/WorkBuddy.exe" },
-    { WORKBUDDY_IS_PACKAGED: "1" },
-    { ZCODE_PROJECT_DIR: "C:/src/project" },
-    { ZCODE_NODE_FALLBACK_EXEC_PATH: "C:/ZCode/ZCode.exe" },
-    { ZCODE_WINDOWS_APP_INSTALL_DIR: "C:/ZCode" },
-    { CLAUDE_CODE_ENTRYPOINT: "cli" },
-    { CLAUDE_CODE_SSE_PORT: "1234" },
-    { QODER_HOOK_SOURCE: "cli" },
-    { QODER_CONFIG_DIR: "C:/Users/test/.qoder" },
-    { QODER_HOME: "C:/Users/test/.qoder" },
-    { ANTIGRAVITY_AGENT: "1" },
-    { AGY_CLI: "1" }
-  ];
-  for (const env of ignored) {
-    withEnv(env, () => {
-      assert.strictEqual(lib.detectAgent(), lib.FALLBACK_AGENT, JSON.stringify(env));
-    });
-  }
-});
-
-test("priority resolves two visible hosts", () => {
-  withEnv({
+test("--agent is required, whatever the environment says", () => {
+  // Every host marker set at once still means: state your own identity.
+  const everyMarker = {
     WORKBUDDY_PRODUCT_NAME: "WorkBuddy",
     ZCODE_SESSION_ID: "session-1",
-    CLAUDECODE: "1"
-  }, () => assert.strictEqual(lib.detectAgent(), "workbuddy"));
-
-  withEnv({
-    ZCODE_SESSION_ID: "session-1",
-    CLAUDECODE: "1"
-  }, () => assert.strictEqual(lib.detectAgent(), "zcode"));
-
-  withEnv({
     CLAUDECODE: "1",
     QODER_PROJECT_DIR: "C:/src/project",
-    ANTIGRAVITY_CONVERSATION_ID: "conversation-1"
-  }, () => assert.strictEqual(lib.detectAgent(), "claude"));
+    ANTIGRAVITY_CONVERSATION_ID: "conversation-1",
+    KIMI_CODE_SESSION_ID: "session-1",
+    MINIMAX_PROJECT_DIR: "C:/src/project"
+  };
+  withEnv(everyMarker, () => {
+    assert.throws(
+      () => lib.parseArgs([]),
+      /no --agent given/
+    );
+  });
+});
 
-  withEnv({
-    QODER_PROJECT_DIR: "C:/src/project",
-    ANTIGRAVITY_CONVERSATION_ID: "conversation-1"
-  }, () => assert.strictEqual(lib.detectAgent(), "qoder"));
+test("--agent accepts every supported id and keeps scope defaults", () => {
+  withEnv({}, () => {
+    for (const agent of lib.AGENTS) {
+      const opts = lib.parseArgs(["--agent", agent]);
+      assert.strictEqual(opts.agent, agent);
+      assert.strictEqual(opts.scope, "user");
+    }
+  });
+});
+
+test("unknown agent ids are rejected with the valid list", () => {
+  withEnv({}, () => {
+    assert.throws(
+      () => lib.parseArgs(["--agent", "minixmax"]),
+      /--agent must be one of/
+    );
+  });
+});
+
+test("workspace scope is refused for user-scope-only hosts", () => {
+  withEnv({}, () => {
+    assert.throws(
+      () => lib.parseArgs(["--agent", "kimi", "--scope", "workspace"]),
+      /no project-level hook configuration/
+    );
+    // The same flag set is fine for a host with both scopes.
+    assert.strictEqual(
+      lib.parseArgs(["--agent", "minimax", "--scope", "workspace"]).scope,
+      "workspace"
+    );
+  });
 });

@@ -154,7 +154,7 @@ git -C /path/to/repo log -1
   process with `shell: true`, which is `cmd.exe` on Windows, so it is written
   with quoted forward-slash native paths and an `AUTOCOMMIT_AGENT=kimi` prefix:
   Kimi hands hook processes the parent environment without a session marker, so
-  the prefix is what keeps `status` from reporting `unknown`. The `Stop` payload
+  the prefix is what keeps the hook from reporting `unknown`. The `Stop` payload
   carries `response_text` (the final reply), `cwd`, `transcript_path` and
   `stop_hook_active`; the hook takes the workspace from `cwd` because Kimi
   exports no project variable to hooks. The `AUTOCOMMIT_AGENT=kimi` prefix also
@@ -180,6 +180,7 @@ git -C /path/to/repo log -1
   The hook environment carries `MINIMAX_PROJECT_DIR` and `CLAUDE_PROJECT_DIR`
   (both the workspace) but never `CLAUDECODE`, and the `Stop` payload carries
   `last_assistant_message` and `stop_hook_active`.
-- **Mixed agents**: the hook scripts detect their host at runtime (env-var
-  prefixes), so the same install works under any supported host; `--agent` only
-  selects where the hook is registered and in which format.
+- **Mixed agents**: every `run.sh` command takes an explicit `--agent <id>`
+  (no environment auto-detection), and the hook registration itself bakes
+  `AUTOCOMMIT_AGENT` into the command, so the same install works under any
+  supported host and each host reports its own identity.
