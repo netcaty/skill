@@ -21,8 +21,9 @@ real Electron executable automatically.
 Supported hosts (the `--agent` value each one passes): ZCode (`zcode`),
 WorkBuddy (`workbuddy`), Claude Code (`claude`), Antigravity (`agy`), Qoder
 (`qoder`), Kimi Code (`kimi`) and MiniMax Code (`minimax`). Every command
-requires `--agent`: commands never guess the host from the environment, so
-you must state your own identity.
+requires `--agent`: commands never guess the host from the environment, and
+install bakes that id into the registered hook command, so both the scripts
+and the running hook know their host only through explicit identity.
 
 ## Rules
 

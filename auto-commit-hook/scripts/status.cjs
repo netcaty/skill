@@ -25,9 +25,9 @@ function inspect(opts, scope, doctor) {
   else if (opts.agent === "minimax") enabled = data.enabled === true;
   else enabled = !!(data.hooks && typeof data.hooks === "object" && data.hooks.enabled === true);
   const pause = lib.readPause(opts.agent);
-  // WorkBuddy/Claude/agy hooks carry the bash path inside the command string.
-  // Kimi prefixes the command with an `AUTOCOMMIT_AGENT=...` assignment (or
-  // `set ... && call` on Windows), so the leading token is skipped first.
+  // Every command-string registration now starts with the injected
+  // `AUTOCOMMIT_AGENT=...` assignment (`set ... && call` on Windows, a bare
+  // env assignment on POSIX), so the leading token is skipped first.
   const commandBashMatch = hook && hook.type === "command"
     ? /^(?:set\s+"[^"]*"\s*&&\s*)?(?:call\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)?(?:"([^"]+)"|([^\s"]+))/
       .exec(hook.command || "")

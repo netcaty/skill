@@ -58,7 +58,7 @@ never block a turn. `config --set` rejects invalid explicit input instead.
 | `AUTOCOMMIT_NO_SKILL_LINK=1` | skip the agent skill links in `install.sh` |
 | `AUTOCOMMIT_NOTIFY_STDOUT=1` | force the failure-notification JSON channel (testing) |
 | `AUTOCOMMIT_STATE_DIR` | state/log directory (testing) |
-| `AUTOCOMMIT_AGENT` | host agent id injected by `auto-commit.sh` |
+| `AUTOCOMMIT_AGENT` | host agent id, baked into the registration by `install` |
 
 These stay environment-only because they run before the config file exists
 (install/bootstrap), locate the config file itself, or are test/diagnostic
@@ -66,18 +66,17 @@ internals.
 
 ## Host-provided variables
 
-The hook shell reads host markers only to locate the workspace and select the
-runtime (`ZCODE_*`, `WORKBUDDY_*`, `CODEBUDDY_*`, `CLAUDE_*`, `QODER_*`,
+The hook shell reads host variables only to locate the workspace and select
+the runtime (`ZCODE_*`, `WORKBUDDY_*`, `CODEBUDDY_*`, `CLAUDE_*`, `QODER_*`,
 `ANTIGRAVITY_*`, `MINIMAX_*`, `MAVIS_*`, `KIMI_*`, and the `*_PROJECT_DIR`
-variables). The CLI commands do **not** auto-detect the host: every
-`run.sh` invocation carries `--agent <id>` from the calling agent itself.
-The hook process still identifies its host at runtime (the installer bakes
-`AUTOCOMMIT_AGENT` into the registration, falling back to the marker table in
-the script for manual runs). Kimi Code exports no project variable to hook
-processes, so the hook takes its workspace from the payload `cwd` there. The
-message helper does not read any LLM provider variable: there is no ZCode
-provider config, no WorkBuddy proxy, no `ANTHROPIC_*` endpoint/key, and no
-session model list. The only LLM
+variables) — never to identify the host. Identity is explicit end to end: the
+agent passes `--agent <id>` to every `run.sh` command, and `install` bakes
+`AUTOCOMMIT_AGENT=<id>` into the registered hook command; the hook script
+exits silently when that variable is absent instead of guessing. Kimi Code
+exports no project variable to hook processes, so the hook takes its
+workspace from the payload `cwd` there. The message helper does not read any
+LLM provider variable: there is no ZCode provider config, no WorkBuddy
+proxy, no `ANTHROPIC_*` endpoint/key, and no session model list. The only LLM
 source is the manual `url` + `key` + `model` trio above.
 
 ## Agent data directories

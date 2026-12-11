@@ -261,6 +261,7 @@ test("auto-commit.sh commits from QODER_PROJECT_DIR when hook cwd differs", () =
     timeout: 30000,
     input: qoderPayload(repo),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "qoder",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_CONFIG: path.join(state, "missing-config.json"),
@@ -290,6 +291,7 @@ test("auto-commit.sh skips stop_hook_active:true for qoder", () => {
     timeout: 30000,
     input: qoderPayload(repo, { stop_hook_active: true }),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "qoder",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_CONFIG: path.join(state, "missing-config.json"),

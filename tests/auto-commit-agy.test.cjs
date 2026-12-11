@@ -278,6 +278,7 @@ test("auto-commit.sh handles agy Stop payload from non-repo hook cwd and emits a
     timeout: 30000,
     input: payload,
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "agy",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       ANTIGRAVITY_CONVERSATION_ID: "91569646-15ae-4d21-b33f-776f190d795d"
@@ -309,6 +310,7 @@ test("auto-commit.sh skips continuationActive:true and still emits allow JSON fo
       continuationActive: true
     }),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "agy",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       ANTIGRAVITY_CONVERSATION_ID: "conv-cont"

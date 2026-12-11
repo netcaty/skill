@@ -380,6 +380,7 @@ function runHook(repo, state) {
     timeout: 30000,
     input: JSON.stringify({ last_assistant_message: "加了一个文件" }),
     env: baseEnv({
+      AUTOCOMMIT_AGENT: "claude",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       CLAUDE_PROJECT_DIR: repo

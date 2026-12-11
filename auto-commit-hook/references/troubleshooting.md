@@ -152,14 +152,13 @@ git -C /path/to/repo log -1
   file it cannot edit safely (an inline `hooks = [...]` array, or a non-scalar
   value inside a block) rather than guess. The command runs through Kimi's host
   process with `shell: true`, which is `cmd.exe` on Windows, so it is written
-  with quoted forward-slash native paths and an `AUTOCOMMIT_AGENT=kimi` prefix:
-  Kimi hands hook processes the parent environment without a session marker, so
-  the prefix is what keeps the hook from reporting `unknown`. The `Stop` payload
+  with quoted forward-slash native paths and an `AUTOCOMMIT_AGENT=kimi` prefix
+  (the standard injected identity — see Mixed agents below). The `Stop` payload
   carries `response_text` (the final reply), `cwd`, `transcript_path` and
   `stop_hook_active`; the hook takes the workspace from `cwd` because Kimi
-  exports no project variable to hooks. The `AUTOCOMMIT_AGENT=kimi` prefix also
-  makes the registration authoritative: a Kimi hook started from a terminal that
-  still carries ZCode or Claude markers is reported as `kimi` and keeps reading
+  exports no project variable to hooks. The baked id also makes the
+  registration authoritative: a Kimi hook started from a terminal that
+  still carries ZCode or Claude variables is still reported as `kimi` and keeps reading
   the payload `cwd`, instead of being mistaken for that other host. Kimi watches
   `config.toml`, so a new entry is picked up without a restart and applies from
   the next turn.
@@ -180,7 +179,9 @@ git -C /path/to/repo log -1
   The hook environment carries `MINIMAX_PROJECT_DIR` and `CLAUDE_PROJECT_DIR`
   (both the workspace) but never `CLAUDECODE`, and the `Stop` payload carries
   `last_assistant_message` and `stop_hook_active`.
-- **Mixed agents**: every `run.sh` command takes an explicit `--agent <id>`
-  (no environment auto-detection), and the hook registration itself bakes
-  `AUTOCOMMIT_AGENT` into the command, so the same install works under any
-  supported host and each host reports its own identity.
+- **Mixed agents**: every `run.sh` command takes an explicit `--agent <id>`,
+  and `install` bakes `AUTOCOMMIT_AGENT=<id>` into the registered command, so
+  both the scripts and the running hook know their host only through explicit
+  identity — no environment auto-detection, no silent fallback. A hook run
+  without the id (e.g. launched by hand from a bare shell) exits 0 without
+  doing anything.

@@ -824,8 +824,10 @@ const HOOK_SCHEMA_WRITERS = {
     return config;
   },
   // ZCode nests entries under hooks.events.<Event>[] as process argv and
-  // requires hooks.enabled: true.
-  "process-events"(hooks, bash, script, timeoutMs) {
+  // requires hooks.enabled: true. The agent id rides in the process env the
+  // host inherits from its own session; a process hook has no command string
+  // to bake it into, so AUTOCOMMIT_AGENT must already be set by the host.
+  "process-events"(hooks, agent, bash, script, timeoutMs) {
     if (hooks.events !== undefined &&
         (hooks.events === null || typeof hooks.events !== "object" || Array.isArray(hooks.events))) {
       throw new Error("Existing 'hooks.events' value is not a JSON object; refusing to modify it");
@@ -838,6 +840,7 @@ const HOOK_SCHEMA_WRITERS = {
     // stripOurHooks drops empty event arrays; re-create Stop before appending.
     if (!Array.isArray(events.Stop)) events.Stop = [];
     events.Stop.push({
+      env: { AUTOCOMMIT_AGENT: agent },
       hooks: [{
         type: "process",
         command: bash,

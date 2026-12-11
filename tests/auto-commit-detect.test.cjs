@@ -90,3 +90,19 @@ test("workspace scope is refused for user-scope-only hosts", () => {
     );
   });
 });
+
+test("every registration command bakes AUTOCOMMIT_AGENT in", () => {
+  withEnv({}, () => {
+    const bash = "C:/Program Files/Git/bin/bash.exe";
+    const script = "C:/tmp/auto-commit.sh";
+    for (const agent of lib.AGENTS) {
+      const cmd = lib.hookCommandForAgent(agent, bash, script);
+      assert.match(
+        cmd,
+        new RegExp(`AUTOCOMMIT_AGENT=${agent}(?:\\s|"|$)`),
+        `${agent}: command must carry the injected id`
+      );
+      assert.match(cmd, /auto-commit\.sh/, `${agent}: command must run the script`);
+    }
+  });
+});

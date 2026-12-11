@@ -517,6 +517,7 @@ test("auto-commit.sh commits from a Kimi payload cwd when no project variable is
       stop_hook_active: false
     }),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "kimi",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_NO_AI: "1",
@@ -549,6 +550,7 @@ test("auto-commit.sh skips a Kimi stop-hook continuation turn", () => {
       stop_hook_active: true
     }),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "kimi",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       KIMI_CODE_SESSION_ID: "session-1"
@@ -614,6 +616,7 @@ test("auto-commit.sh commits from MINIMAX_PROJECT_DIR and records the agent", ()
       stop_hook_active: false
     }),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "minimax",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_NO_AI: "1",
@@ -648,6 +651,7 @@ test("auto-commit.sh defaults MiniMax AI budgets under its 10 s handler cap", ()
       stop_hook_active: false
     }),
     env: cleanEnv({
+      AUTOCOMMIT_AGENT: "minimax",
       AUTOCOMMIT_NODE: process.execPath,
       AUTOCOMMIT_STATE_DIR: state,
       AUTOCOMMIT_LLM_URL: "http://127.0.0.1:9/v1/chat/completions",
