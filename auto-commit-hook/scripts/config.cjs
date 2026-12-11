@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Show, save, set, unset or clear the auto-commit hook's user configuration.
+// Show, save, set, unset, clear or test the auto-commit hook's user configuration.
 "use strict";
 
 const fs = require("fs");
+const http = require("http");
+const https = require("https");
 const path = require("path");
 const lib = require("./lib.cjs");
 
 function parseArgs(argv) {
   const opts = {
     url: "", key: "", keyFile: "", model: "", sets: [], unsets: [],
-    show: false, clear: false, json: false, help: false
+    show: false, clear: false, test: false, json: false, help: false
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -26,6 +28,7 @@ function parseArgs(argv) {
       case "--unset": opts.unsets.push(take().trim()); break;
       case "--show": opts.show = true; break;
       case "--clear": opts.clear = true; break;
+      case "--test": opts.test = true; break;
       case "--json": opts.json = true; break;
       case "-h": case "--help": opts.help = true; break;
       default: throw new Error("Unknown option: " + arg);
@@ -33,17 +36,23 @@ function parseArgs(argv) {
   }
   const writes = opts.url || opts.key || opts.keyFile || opts.model ||
     opts.sets.length || opts.unsets.length;
-  if (opts.clear && (writes || opts.show)) {
+  if (opts.clear && (writes || opts.show || opts.test)) {
     throw new Error("--clear cannot be combined with other options");
   }
   if (opts.show && writes) {
     throw new Error("--show cannot be combined with write options");
   }
+  if (opts.show && opts.test) {
+    throw new Error("--show and --test cannot be combined");
+  }
+  if (opts.test && writes) {
+    throw new Error("--test cannot be combined with write options; save first, then test");
+  }
   if (opts.key && opts.keyFile) {
     throw new Error("--key and --key-file are mutually exclusive");
   }
-  if (!opts.clear && !opts.show && !opts.help && !writes) {
-    throw new Error("nothing to do (use --url/--key-file/--model/--set/--unset, --show or --clear)");
+  if (!opts.clear && !opts.show && !opts.test && !opts.help && !writes) {
+    throw new Error("nothing to do (use --url/--key-file/--model/--set/--unset, --show, --test or --clear)");
   }
   return opts;
 }
@@ -68,6 +77,259 @@ function maskedView(data) {
   const out = { ...data };
   if (out.key !== undefined) out.key = lib.maskSecret(out.key);
   return out;
+}
+
+// --- --test: does the configured endpoint actually answer? --------------------
+// Read-only: nothing is written to config.json, and the key is never printed.
+// The request body is deliberately minimal (no reasoning/thinking switches) so
+// an endpoint that rejects those extra fields is not reported as unreachable.
+
+const PROBE_PROMPT = "ping";
+const PROBE_MAX_TOKENS = 8;
+const PROBE_MAX_BODY = 4096;
+
+function clip(value, max) {
+  const text = String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+  return text.length > max ? text.slice(0, max - 1) + "…" : text;
+}
+
+// Mirrors hooks/auto-commit-msg.cjs: first non-empty line, 8 KiB cap. lib's
+// keyFileStatus() intentionally never returns the key itself.
+function readKeyForTest(value, baseDir) {
+  const file = lib.resolveKeyFile(value, baseDir);
+  if (!file) return { key: "", error: "key file path is empty" };
+  let stat;
+  try {
+    stat = fs.statSync(file);
+  } catch (err) {
+    return { key: "", error: "key file " + (err && err.code === "ENOENT" ? "not found" : "not readable") + ": " + file };
+  }
+  if (!stat.isFile()) return { key: "", error: "key file is not a regular file: " + file };
+  if (stat.size > lib.KEY_FILE_MAX_BYTES) {
+    return { key: "", error: "key file is larger than 8 KiB: " + file };
+  }
+  try {
+    const lines = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")
+      .split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (!lines.length) return { key: "", error: "key file is empty: " + file };
+    return { key: lines[0], error: "" };
+  } catch {
+    return { key: "", error: "key file not readable: " + file };
+  }
+}
+
+function describeProbeError(err, timeoutMs) {
+  const cause = err && err.cause;
+  const text = String((err && (err.message || err.name)) ||
+    (cause && cause.message) || "request failed");
+  const aborted = (err && err.name === "AbortError") ||
+    /timeout/i.test(text) ||
+    !!(cause && /abort|timeout/i.test(String(cause.message || "")));
+  if (aborted) return "timeout after " + timeoutMs + " ms";
+  let msg = text;
+  if (cause) {
+    const bits = [];
+    if (cause.code) bits.push(String(cause.code));
+    if (cause.message && cause.message !== msg) bits.push(String(cause.message));
+    if (bits.length) msg += " (" + bits.join(": ") + ")";
+  }
+  return clip(msg, 200);
+}
+
+function httpFailure(res, raw) {
+  let detail = "";
+  try {
+    const body = String(raw || "").trim();
+    if (body) {
+      try {
+        const parsed = JSON.parse(body);
+        const err = parsed && (parsed.error || parsed);
+        detail = (err && typeof err === "object" && (err.message || err.type)) ||
+          (typeof err === "string" ? err : "") || body;
+      } catch {
+        detail = body;
+      }
+    }
+  } catch {}
+  detail = clip(detail, 200);
+  return "HTTP " + res.statusCode + (res.statusMessage ? " " + res.statusMessage : "") +
+    (detail ? ": " + detail : "");
+}
+
+// Resolves to { ok, ms, status?, error? }; never throws and never rejects.
+function probeModel(url, key, model, timeoutMs) {
+  return new Promise(resolve => {
+    let target;
+    try {
+      target = new URL(url);
+    } catch {
+      resolve({ ok: false, ms: 0, error: "invalid URL: " + clip(url, 120) });
+      return;
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      resolve({ ok: false, ms: 0, error: "unsupported URL scheme: " + target.protocol });
+      return;
+    }
+    // Same style detection as the hook: /v1/messages is Anthropic, otherwise
+    // OpenAI-compatible chat completions.
+    const anthropic = /\/messages(\/?)$/i.test(url);
+    const body = JSON.stringify({
+      model,
+      max_tokens: PROBE_MAX_TOKENS,
+      messages: [{ role: "user", content: PROBE_PROMPT }]
+    });
+    const headers = {
+      "Content-Type": "application/json",
+      "Content-Length": Buffer.byteLength(body)
+    };
+    if (anthropic) {
+      headers["x-api-key"] = key;
+      headers["Authorization"] = "Bearer " + key;
+      headers["anthropic-version"] = "2023-06-01";
+    } else {
+      headers["Authorization"] = "Bearer " + key;
+    }
+
+    const started = Date.now();
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      resolve(Object.assign({ ms: Date.now() - started }, result));
+    };
+
+    const mod = target.protocol === "https:" ? https : http;
+    const req = mod.request(target, { method: "POST", headers }, res => {
+      let raw = "";
+      res.setEncoding("utf8");
+      res.on("data", chunk => { if (raw.length < PROBE_MAX_BODY) raw += chunk; });
+      res.on("end", () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          finish({ ok: false, error: httpFailure(res, raw) });
+          return;
+        }
+        // A 2xx that is not JSON means something else answered (a proxy error
+        // page, a captive portal), not the configured model endpoint.
+        try {
+          JSON.parse(raw);
+        } catch {
+          finish({ ok: false, status: res.statusCode,
+            error: "HTTP " + res.statusCode + " but the response is not JSON" });
+          return;
+        }
+        finish({ ok: true, status: res.statusCode });
+      });
+    });
+    req.setTimeout(timeoutMs, () => {
+      const err = new Error("timeout after " + timeoutMs + " ms");
+      err.name = "TimeoutError";
+      req.destroy(err);
+    });
+    req.on("error", err => finish({ ok: false, error: describeProbeError(err, timeoutMs) }));
+    req.end(body);
+  });
+}
+
+async function testEndpoint(opts) {
+  const info = lib.effectiveConfig();
+  const warnings = info.warnings.slice();
+  const url = info.effective.url.value;
+  const models = info.effective.model.value;
+
+  // A literal key wins over a key file, as in the hook.
+  let key = info.effective.key.value;
+  if (!key && info.effective.keyFile.value) {
+    const base = info.effective.keyFile.source === "env"
+      ? process.cwd()
+      : path.dirname(info.file);
+    const loaded = readKeyForTest(info.effective.keyFile.value, base);
+    key = loaded.key;
+    if (!key) warnings.push(loaded.error);
+  }
+
+  if (info.effective.noAi.value) {
+    warnings.push("noAi is on (" + info.effective.noAi.source +
+      "), so the hook will not call the model even if this endpoint answers");
+  }
+
+  const missing = [];
+  if (!url) missing.push("url");
+  if (!key) missing.push("key or key-file");
+  if (!models.length) missing.push("model");
+  if (missing.length) {
+    return {
+      file: info.file,
+      ok: false,
+      incomplete: true,
+      missing,
+      url: url || "",
+      model: "",
+      ms: 0,
+      attempts: [],
+      warnings
+    };
+  }
+
+  // Same budget the hook itself would use, so a timeout here is a real finding.
+  const timeoutMs = info.effective.aiTimeoutMs.value || 8000;
+  const attempts = [];
+  let winner = "";
+  let ms = 0;
+  // Tried in order and stopped at the first answer, exactly as the hook does.
+  for (const model of models) {
+    const result = await probeModel(url, key, model, timeoutMs);
+    const attempt = { model, ms: result.ms };
+    if (result.ok) {
+      attempt.ok = true;
+      attempt.status = result.status;
+      attempts.push(attempt);
+      winner = model;
+      ms = result.ms;
+      break;
+    }
+    attempt.error = result.error;
+    attempts.push(attempt);
+  }
+
+  return {
+    file: info.file,
+    ok: !!winner,
+    incomplete: false,
+    missing: [],
+    url,
+    model: winner,
+    ms,
+    timeoutMs,
+    attempts,
+    warnings
+  };
+}
+
+function printTest(result) {
+  const line = (label, value) => console.log(label.padEnd(12) + ": " + value);
+  line("file", result.file);
+  if (result.incomplete) {
+    line("result", "FAILED - endpoint is incomplete (missing " + result.missing.join(", ") + ")");
+    for (const warning of result.warnings) console.log("warning    : " + warning);
+    console.log("Set it with: config --url <url> --model <model> --key-file <path>");
+    return;
+  }
+  line("url", result.url);
+  for (const attempt of result.attempts) {
+    line("model", attempt.model + (attempt.ok
+      ? "  ok (" + attempt.ms + " ms, HTTP " + attempt.status + ")"
+      : "  FAILED - " + attempt.error));
+  }
+  if (result.ok) {
+    line("result", "ok - the endpoint answered with " + result.model +
+      " (" + result.ms + " ms, timeout " + result.timeoutMs + " ms)");
+  } else {
+    line("result", "FAILED - no configured model answered");
+  }
+  for (const warning of result.warnings) console.log("warning    : " + warning);
+  if (!result.ok) {
+    console.log("The hook falls back to the chore: update ... file list until this passes.");
+  }
 }
 
 function save(opts) {
@@ -227,6 +489,9 @@ function main() {
       "",
       "Inspect:",
       "  --show [--json]        effective values and their source (key masked)",
+      "  --test [--json]        send one tiny request per configured model and",
+      "                         report whether the endpoint answers (read-only;",
+      "                         never prints the key)",
       "  --clear                remove the whole config.json"
     ].join("\n"));
     return;
@@ -246,6 +511,15 @@ function main() {
   if (opts.show) {
     show(opts);
     return;
+  }
+  if (opts.test) {
+    // A failing endpoint is a real result, not a usage error: report it and
+    // exit non-zero so a caller can tell "unreachable" from "nothing to do".
+    return testEndpoint(opts).then(result => {
+      if (opts.json) console.log(JSON.stringify(result));
+      else printTest(result);
+      if (!result.ok) process.exitCode = 1;
+    });
   }
   const result = save(opts);
   if (opts.json) {
@@ -271,7 +545,12 @@ function main() {
 }
 
 try {
-  main();
+  // --test is async and resolves before the process should exit, so the
+  // promise it returns is awaited here instead of inside main().
+  Promise.resolve(main()).catch(err => {
+    console.error("Error: " + err.message);
+    process.exitCode = 1;
+  });
 } catch (err) {
   console.error("Error: " + err.message);
   process.exitCode = 1;
